@@ -9,3 +9,4 @@ plotly
 reportlab
 twilio>=8.0.0
 piper-tts
+psycopg2-binary>=2.9
