@@ -3,13 +3,111 @@ import sqlite3
 from datetime import datetime
 from typing import List, Optional
 
+
+def _database_url() -> Optional[str]:
+    url = os.environ.get("DATABASE_URL")
+    if url:
+        return url.strip()
+    try:
+        import streamlit as st
+        url = st.secrets.get("DATABASE_URL")
+        if url:
+            return str(url).strip()
+        if "database" in st.secrets and st.secrets["database"].get("url"):
+            return str(st.secrets["database"]["url"]).strip()
+    except Exception:
+        pass
+    return None
+
+
+DATABASE_URL = _database_url()
+USE_PG = bool(DATABASE_URL)
 DB_PATH = os.environ.get("DRIVER_DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "visionmate.db")
 
+if USE_PG:
+    import psycopg2
+    import psycopg2.extras
+    from psycopg2 import pool as _pg_pool
 
-def get_connection():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
+    IntegrityError = psycopg2.IntegrityError
+    _POOL = None
+
+    def _get_pool():
+        global _POOL
+        if _POOL is None:
+            _POOL = _pg_pool.ThreadedConnectionPool(1, 8, DATABASE_URL, connect_timeout=10,
+                                                    keepalives=1, keepalives_idle=30,
+                                                    keepalives_interval=10, keepalives_count=3)
+        return _POOL
+
+    class _PgResult:
+
+        def __init__(self, cur, is_insert):
+            self._cur = cur
+            self.lastrowid = cur.fetchone()["id"] if is_insert else None
+
+        def fetchone(self):
+            return self._cur.fetchone() if self._cur.description else None
+
+        def fetchall(self):
+            return self._cur.fetchall() if self._cur.description else []
+
+
+    class _PgConn:
+
+        def __init__(self):
+            pl = _get_pool()
+            for _ in range(3):
+                raw = pl.getconn()
+                try:
+                    if raw.closed:
+                        raise psycopg2.OperationalError("closed")
+                    with raw.cursor() as chk:
+                        chk.execute("SELECT 1")
+                    raw.rollback()
+                    break
+                except Exception:
+                    pl.putconn(raw, close=True)
+                    raw = None
+            if raw is None:
+                raw = pl.getconn()
+            self._raw = raw
+
+        def execute(self, sql, params=()):
+            cur = self._raw.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            sql = sql.replace("?", "%s")
+            is_insert = sql.lstrip().upper().startswith("INSERT")
+            if is_insert and "RETURNING" not in sql.upper():
+                sql += " RETURNING id"
+            try:
+                cur.execute(sql, params)
+            except Exception:
+                self._raw.rollback()
+                raise
+            return _PgResult(cur, is_insert)
+
+        def cursor(self):
+            return self
+
+        def commit(self):
+            self._raw.commit()
+
+        def close(self):
+            try:
+                self._raw.rollback()
+            except Exception:
+                pass
+            _get_pool().putconn(self._raw, close=bool(self._raw.closed))
+
+    def get_connection():
+        return _PgConn()
+else:
+    IntegrityError = sqlite3.IntegrityError
+
+    def get_connection():
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
 
 
 def _now() -> str:
@@ -19,22 +117,24 @@ def _now() -> str:
 def initialize_database():
     conn = get_connection()
     c = conn.cursor()
-    c.execute("""CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+    PK = "SERIAL PRIMARY KEY" if USE_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    NOW = "to_char(now(), 'YYYY-MM-DD HH24:MI:SS')" if USE_PG else "CURRENT_TIMESTAMP"
+    c.execute(f"""CREATE TABLE IF NOT EXISTS users (
+        id {PK},
         username TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         full_name TEXT,
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS sessions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT DEFAULT {NOW})""")
+    c.execute(f"""CREATE TABLE IF NOT EXISTS sessions (
+        id {PK},
         user_id INTEGER NOT NULL,
         started_at TEXT NOT NULL,
         ended_at TEXT,
         detector TEXT,
         sensitivity TEXT,
         FOREIGN KEY (user_id) REFERENCES users(id))""")
-    c.execute("""CREATE TABLE IF NOT EXISTS metrics (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+    c.execute(f"""CREATE TABLE IF NOT EXISTS metrics (
+        id {PK},
         session_id INTEGER NOT NULL,
         user_id INTEGER NOT NULL,
         timestamp TEXT NOT NULL,
@@ -51,8 +151,8 @@ def initialize_database():
         nods INTEGER,
         detector TEXT,
         FOREIGN KEY (session_id) REFERENCES sessions(id))""")
-    c.execute("""CREATE TABLE IF NOT EXISTS drowsy_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+    c.execute(f"""CREATE TABLE IF NOT EXISTS drowsy_events (
+        id {PK},
         session_id INTEGER NOT NULL,
         user_id INTEGER NOT NULL,
         timestamp TEXT NOT NULL,
@@ -74,7 +174,7 @@ def create_user(username: str, password_hash: str, full_name: str) -> int:
                            (username, password_hash, full_name))
         conn.commit()
         return cur.lastrowid
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         return -1
     finally:
         conn.close()
