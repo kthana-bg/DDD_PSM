@@ -25,7 +25,7 @@ def _login_form():
 
 def _register_form():
     with st.form("register_form", clear_on_submit=False):
-        full_name = st.text_input("Full name", placeholder="e.g. Aisyah Rahman", key="reg_fullname")
+        full_name = st.text_input("Full name", placeholder="e.g. Keerthana Bale Murali", key="reg_fullname")
         username = st.text_input("Username", key="reg_username", help="3-30 letters, numbers, . _ -")
         password = st.text_input("Password", type="password", key="reg_password", help="At least 6 characters")
         submitted = st.form_submit_button("Create account", type="primary")
