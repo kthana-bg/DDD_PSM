@@ -1,16 +1,14 @@
-"""Graded alerts: a soft beep for Warning, a louder alarm for Danger."""
 import time
 from typing import Optional
 
 from utils.html_embed import embed
 
-WARN_REPEAT_S = 12.0
-DANGER_REPEAT_S = 3.0
+WARN_REPEAT_S = 10.0 
+DANGER_REPEAT_S = 2.5
 _RANK = {"Alert": 0, "Warning": 1, "Danger": 2}
 
 
 class AlertManager:
-    """Decides when a sound should play. Escalations play at once; a level that persists repeats."""
 
     def __init__(self, warn_repeat_s: float = WARN_REPEAT_S, danger_repeat_s: float = DANGER_REPEAT_S):
         self.warn_repeat_s, self.danger_repeat_s = warn_repeat_s, danger_repeat_s
@@ -22,7 +20,6 @@ class AlertManager:
         self._cleared = False
 
     def pop_cleared(self) -> bool:
-        """True once after the level drops back to Alert, so the page can stop any sound still playing."""
         c, self._cleared = self._cleared, False
         return c
 
@@ -45,9 +42,9 @@ class AlertManager:
 def _script(kind: str, volume: float) -> str:
     vol = max(0.0, min(1.0, float(volume)))
     if kind == "loud":
-        tones, dur, wave, gain = [880, 1175, 880], 0.14, "square", 0.55 * vol + 0.15
+        tones, dur, wave, gain = [1000, 1400, 1000, 1400], 0.11, "square", 0.55 * vol + 0.15
     else:
-        tones, dur, wave, gain = [660], 0.16, "sine", 0.22 * vol
+        tones, dur, wave, gain = [520], 0.30, "sine", 0.22 * vol
     return f"""
     <script>/* {time.time()} */
     (function() {{
@@ -74,12 +71,10 @@ def _script(kind: str, volume: float) -> str:
 
 
 def play_alert(kind: str, volume: float = 0.8):
-    """kind: 'soft' (Warning) or 'loud' (Danger)."""
     embed(_script(kind, volume), height=0)
 
 
 def stop_alert():
-    """Cut off any beep or spoken message that is still playing (used when the level returns to Alert)."""
     embed("""
     <script>/* %s */
     (function() {
