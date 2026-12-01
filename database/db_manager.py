@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import time
 from datetime import datetime
 from typing import List, Optional
 
@@ -35,13 +36,12 @@ if USE_PG:
     def _get_pool():
         global _POOL
         if _POOL is None:
-            _POOL = _pg_pool.ThreadedConnectionPool(1, 8, DATABASE_URL, connect_timeout=10,
+            _POOL = _pg_pool.ThreadedConnectionPool(1, 15, DATABASE_URL, connect_timeout=10,
                                                     keepalives=1, keepalives_idle=30,
                                                     keepalives_interval=10, keepalives_count=3)
         return _POOL
 
     class _PgResult:
-
         def __init__(self, cur, is_insert):
             self._cur = cur
             self.lastrowid = cur.fetchone()["id"] if is_insert else None
@@ -54,24 +54,45 @@ if USE_PG:
 
 
     class _PgConn:
-
         def __init__(self):
+            self._raw = None
+            self._raw = self._acquire()
+
+        @staticmethod
+        def _acquire():
             pl = _get_pool()
-            for _ in range(3):
-                raw = pl.getconn()
+            raw = None
+            for attempt in range(40):         
+                try:
+                    raw = pl.getconn()
+                except _pg_pool.PoolError:
+                    time.sleep(0.25)
+                    continue
                 try:
                     if raw.closed:
                         raise psycopg2.OperationalError("closed")
                     with raw.cursor() as chk:
                         chk.execute("SELECT 1")
                     raw.rollback()
-                    break
+                    return raw
                 except Exception:
                     pl.putconn(raw, close=True)
                     raw = None
+            raise psycopg2.OperationalError("No database connection available (pool busy)")
+
+        def _release(self, discard=False):
+            raw, self._raw = self._raw, None
             if raw is None:
-                raw = pl.getconn()
-            self._raw = raw
+                return
+            try:
+                if not raw.closed:
+                    raw.rollback()
+            except Exception:
+                discard = True
+            try:
+                _get_pool().putconn(raw, close=discard or bool(raw.closed))
+            except Exception:
+                pass
 
         def execute(self, sql, params=()):
             cur = self._raw.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
@@ -81,10 +102,10 @@ if USE_PG:
                 sql += " RETURNING id"
             try:
                 cur.execute(sql, params)
+                return _PgResult(cur, is_insert)
             except Exception:
-                self._raw.rollback()
+                self._release()                # never leak a connection on error
                 raise
-            return _PgResult(cur, is_insert)
 
         def cursor(self):
             return self
@@ -93,11 +114,13 @@ if USE_PG:
             self._raw.commit()
 
         def close(self):
+            self._release()
+
+        def __del__(self):
             try:
-                self._raw.rollback()
+                self._release()
             except Exception:
                 pass
-            _get_pool().putconn(self._raw, close=bool(self._raw.closed))
 
     def get_connection():
         return _PgConn()
