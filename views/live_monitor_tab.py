@@ -33,6 +33,12 @@ def _rtc_configuration():
     return {"iceServers": [{"urls": "stun:stun.l.google.com:19302"}, {"urls": "stun:stun1.l.google.com:19302"}]}
 
 
+@st.cache_resource(show_spinner="Loading face tracking...")
+def _face_provider():
+    from utils.landmarks import create_provider
+    return create_provider()
+
+
 def set_active_model(name: str):
     st.session_state["active_model"] = name
     st.session_state["model_select_live"] = name
@@ -222,17 +228,23 @@ def render_live_tab(user_id: int):
             render_trip_summary(st.session_state["finished_session_id"], key="live_sum")
         return
 
+    try:
+        provider = _face_provider()
+    except Exception as err:
+        st.error(f"Face tracking could not load: {err}")
+        return
+
     quality = st.session_state.get("camera_quality", "Standard (640x480)")
-    w, h, fps = CAMERA_PRESETS.get(quality, CAMERA_PRESETS["Standard (640x480)"])
+    w, h, _fps = CAMERA_PRESETS.get(quality, CAMERA_PRESETS["Standard (640x480)"])
     left, right = st.columns([3, 2])
     with left:
         ctx = webrtc_streamer(
-            key=f"visionmate-{w}x{h}", mode=WebRtcMode.SENDRECV, rtc_configuration=RTCConfiguration(_rtc_configuration()),
+            key="visionmate-live", mode=WebRtcMode.SENDRECV, rtc_configuration=RTCConfiguration(_rtc_configuration()),
             video_processor_factory=DrowsinessProcessor,
-            media_stream_constraints={"video": {"width": {"ideal": w}, "height": {"ideal": h}, "frameRate": {"ideal": fps},
-                                                "facingMode": "user"}, "audio": False},
+            media_stream_constraints={"video": {"width": {"ideal": w}, "height": {"ideal": h}}, "audio": False},
             async_processing=True)
         if ctx.video_processor:
+            ctx.video_processor.set_provider(provider)
             ctx.video_processor.configure(st.session_state["active_model"], st.session_state["sensitivity"], st.session_state["recal_id"])
         if not ctx.state.playing:
             st.caption("Click **START** in the video box above and allow camera access.")
