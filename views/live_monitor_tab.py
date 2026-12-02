@@ -32,25 +32,46 @@ def _secret(name):
         return ""
 
 
-@st.cache_data(ttl=3000, show_spinner=False)
+_ICE = {"at": 0.0, "servers": None, "note": ""}
+
+
 def _ice_servers():
-    servers = [{"urls": "stun:stun.l.google.com:19302"}, {"urls": "stun:stun1.l.google.com:19302"}]
+    if _ICE["servers"] is not None and time.time() - _ICE["at"] < 3000:
+        return _ICE["servers"], _ICE["note"]
+    stun = [{"urls": "stun:stun.l.google.com:19302"}, {"urls": "stun:stun1.l.google.com:19302"}]
     turn_url, turn_user, turn_pass = _secret("TURN_URL"), _secret("TURN_USERNAME"), _secret("TURN_CREDENTIAL")
     if turn_url and turn_user and turn_pass:
         urls = [u.strip() for u in turn_url.split(",") if u.strip()]
-        return servers + [{"urls": urls, "username": turn_user, "credential": turn_pass}]
+        _ICE.update(at=time.time(), servers=stun + [{"urls": urls, "username": turn_user, "credential": turn_pass}],
+                    note="TURN relay from TURN_URL secrets is active.")
+        return _ICE["servers"], _ICE["note"]
     sid, token = _secret("TWILIO_ACCOUNT_SID"), _secret("TWILIO_AUTH_TOKEN")
-    if sid and token:
-        try:
-            from twilio.rest import Client
-            return Client(sid, token).tokens.create().ice_servers
-        except Exception as e:
-            print(f"Twilio TURN fetch failed, falling back to STUN: {e}")
-    return servers
+    if not (sid and token):
+        return stun, "No TURN relay: TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN are missing in Secrets. Only STUN is used."
+    try:
+        from twilio.rest import Client
+        servers = Client(sid, token).tokens.create().ice_servers
+        _ICE.update(at=time.time(), servers=servers, note=f"Twilio TURN relay is active ({len(servers)} servers).")
+        return servers, _ICE["note"]
+    except Exception as e:
+        return stun, f"No TURN relay: Twilio refused the request. {type(e).__name__}: {e}"
 
 
 def _rtc_configuration():
-    return {"iceServers": _ice_servers()}
+    servers, _ = _ice_servers()
+    config = {"iceServers": servers}
+    if st.session_state.get("force_relay") and any("turn" in str(x.get("urls", x.get("url", ""))) for x in servers):
+        config["iceTransportPolicy"] = "relay"
+    return config
+
+
+def _connection_diagnostics():
+    with st.expander("Connection diagnostics", expanded=not st.session_state.get("diag_seen")):
+        _, note = _ice_servers()
+        (st.success if note.startswith(("Twilio", "TURN")) else st.error)(note)
+        st.checkbox("Force relay (use only the TURN server)", key="force_relay",
+                    help="Turn this on if the video never connects. It is slower but works on strict networks.")
+        st.caption("Check this only after clicking START and waiting about 20 seconds.")
 
 
 def set_active_model(name: str):
@@ -256,6 +277,7 @@ def render_live_tab(user_id: int):
             ctx.video_processor.configure(st.session_state["active_model"], st.session_state["sensitivity"], st.session_state["recal_id"])
         if not ctx.state.playing:
             st.caption("Click **START** in the video box above and allow camera access.")
+        _connection_diagnostics()
         keep_awake(st.session_state.get("keep_awake_enabled", True))
     with right:
         if _live_panel_fragment is not None:
