@@ -1,5 +1,5 @@
 streamlit>=1.35
-streamlit-webrtc>=0.47.6
+streamlit-webrtc>=0.48.1
 opencv-python-headless>=4.9
 mediapipe>=0.10.30
 ai-edge-litert
