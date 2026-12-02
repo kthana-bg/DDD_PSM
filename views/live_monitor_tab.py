@@ -71,7 +71,12 @@ def _connection_diagnostics():
         (st.success if note.startswith(("Twilio", "TURN")) else st.error)(note)
         st.checkbox("Force relay (use only the TURN server)", key="force_relay",
                     help="Turn this on if the video never connects. It is slower but works on strict networks.")
-        st.caption("Check this only after clicking START and waiting about 20 seconds.")
+        debug = st.checkbox("Write connection details to the app log", key="webrtc_debug")
+        import logging
+        level = logging.DEBUG if debug else logging.WARNING
+        for name in ("aioice", "aiortc", "streamlit_webrtc"):
+            logging.getLogger(name).setLevel(level)
+        st.caption("Check these only after clicking START and waiting about 20 seconds.")
 
 
 def set_active_model(name: str):
