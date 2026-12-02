@@ -5,7 +5,6 @@ import av
 import numpy as np
 from streamlit_webrtc import VideoProcessorBase
 
-from utils.landmarks import create_provider
 from utils.model_loader import BASELINE, build_classifier
 from utils.monitor import DriverMonitor, FrameResult
 
@@ -22,6 +21,10 @@ class DrowsinessProcessor(VideoProcessorBase):
         self._n = 0
         self._cfg = dict(model=BASELINE, sensitivity="Normal", recal=0)
         self._applied = dict(model=None, sensitivity=None, recal=0)
+        self._provider = None
+
+    def set_provider(self, provider):
+        self._provider = provider
 
     def configure(self, model: str, sensitivity: str, recal: int):
         with self._lock:
@@ -29,8 +32,10 @@ class DrowsinessProcessor(VideoProcessorBase):
 
     def _ensure_monitor(self):
         if self._monitor is None:
+            if self._provider is None:
+                return None
             try:
-                self._monitor = DriverMonitor(create_provider())
+                self._monitor = DriverMonitor(self._provider)
             except Exception as e:
                 self._error = str(e)
                 return None
