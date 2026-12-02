@@ -42,6 +42,7 @@ if USE_PG:
         return _POOL
 
     class _PgResult:
+
         def __init__(self, cur, is_insert):
             self._cur = cur
             self.lastrowid = cur.fetchone()["id"] if is_insert else None
@@ -54,6 +55,7 @@ if USE_PG:
 
 
     class _PgConn:
+
         def __init__(self):
             self._raw = None
             self._raw = self._acquire()
@@ -62,22 +64,17 @@ if USE_PG:
         def _acquire():
             pl = _get_pool()
             raw = None
-            for attempt in range(40):         
+            for attempt in range(40):
                 try:
                     raw = pl.getconn()
                 except _pg_pool.PoolError:
                     time.sleep(0.25)
                     continue
-                try:
-                    if raw.closed:
-                        raise psycopg2.OperationalError("closed")
-                    with raw.cursor() as chk:
-                        chk.execute("SELECT 1")
-                    raw.rollback()
-                    return raw
-                except Exception:
+                if raw.closed:
                     pl.putconn(raw, close=True)
                     raw = None
+                    continue
+                return raw
             raise psycopg2.OperationalError("No database connection available (pool busy)")
 
         def _release(self, discard=False):
@@ -101,10 +98,16 @@ if USE_PG:
             if is_insert and "RETURNING" not in sql.upper():
                 sql += " RETURNING id"
             try:
-                cur.execute(sql, params)
+                try:
+                    cur.execute(sql, params)
+                except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                    self._release(discard=True)
+                    self._raw = self._acquire()
+                    cur = self._raw.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+                    cur.execute(sql, params)
                 return _PgResult(cur, is_insert)
             except Exception:
-                self._release()                # never leak a connection on error
+                self._release()
                 raise
 
         def cursor(self):
@@ -131,6 +134,54 @@ else:
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
+
+
+_Q = None
+
+
+def _writer_loop():
+    while True:
+        sql, params = _Q.get()
+        try:
+            for attempt in range(3):
+                try:
+                    conn = get_connection()
+                    conn.execute(sql, params)
+                    conn.commit()
+                    conn.close()
+                    break
+                except Exception as e:
+                    print(f"[DB] background write failed ({attempt + 1}/3): {e}")
+                    time.sleep(1.0)
+        finally:
+            _Q.task_done()
+
+
+def _write(sql: str, params: tuple):
+    global _Q
+    if not USE_PG:
+        conn = get_connection()
+        conn.execute(sql, params)
+        conn.commit()
+        conn.close()
+        return
+    if _Q is None:
+        import queue
+        import threading
+        _Q = queue.Queue(maxsize=2000)
+        threading.Thread(target=_writer_loop, name="db-writer", daemon=True).start()
+    try:
+        _Q.put_nowait((sql, params))
+    except Exception:
+        pass
+
+
+def flush_writes(timeout: float = 8.0):
+    if _Q is None:
+        return
+    end = time.time() + timeout
+    while _Q.unfinished_tasks and time.time() < end:
+        time.sleep(0.05)
 
 
 def _now() -> str:
@@ -221,6 +272,7 @@ def start_session(user_id: int, detector: str, sensitivity: str) -> int:
 
 
 def end_session(session_id: int):
+    flush_writes()
     conn = get_connection()
     conn.execute("UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL", (_now(), session_id))
     conn.commit()
@@ -235,6 +287,7 @@ def get_session(session_id: int) -> Optional[dict]:
 
 
 def get_sessions(user_id: int, limit: int = 50) -> List[dict]:
+    flush_writes()
     conn = get_connection()
     rows = conn.execute("""
         SELECT s.*,
@@ -248,6 +301,7 @@ def get_sessions(user_id: int, limit: int = 50) -> List[dict]:
 
 
 def delete_session(session_id: int, user_id: int):
+    flush_writes()
     conn = get_connection()
     owner = conn.execute("SELECT user_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
     if owner and owner["user_id"] == user_id:
@@ -261,28 +315,23 @@ def delete_session(session_id: int, user_id: int):
 def save_metric(session_id: int, user_id: int, level: str, score: float, eye_closed: bool, p_closed: Optional[float],
                 ear: float, perclos: float, closure_s: float, mar: float, pitch: float, yawns: int, nods: int,
                 detector: str, timestamp: Optional[str] = None):
-    conn = get_connection()
-    conn.execute("""INSERT INTO metrics (session_id, user_id, timestamp, level, score, eye_closed, p_closed, ear,
+    _write("""INSERT INTO metrics (session_id, user_id, timestamp, level, score, eye_closed, p_closed, ear,
                     perclos, closure_s, mar, pitch, yawns, nods, detector)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                  (session_id, user_id, timestamp or _now(), level, float(score), int(bool(eye_closed)),
                   None if p_closed is None else float(p_closed), float(ear), float(perclos), float(closure_s),
                   float(mar), float(pitch), int(yawns), int(nods), detector))
-    conn.commit()
-    conn.close()
 
 
 def save_event(session_id: int, user_id: int, level: str, reasons: List[str], score: float, perclos: float,
                timestamp: Optional[str] = None):
-    conn = get_connection()
-    conn.execute("""INSERT INTO drowsy_events (session_id, user_id, timestamp, level, reasons, score, perclos)
+    _write("""INSERT INTO drowsy_events (session_id, user_id, timestamp, level, reasons, score, perclos)
                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
                  (session_id, user_id, timestamp or _now(), level, ", ".join(reasons), float(score), float(perclos)))
-    conn.commit()
-    conn.close()
 
 
 def get_metrics(session_id: int) -> List[dict]:
+    flush_writes()
     conn = get_connection()
     rows = conn.execute("SELECT * FROM metrics WHERE session_id = ? ORDER BY timestamp ASC, id ASC", (session_id,)).fetchall()
     conn.close()
@@ -290,6 +339,7 @@ def get_metrics(session_id: int) -> List[dict]:
 
 
 def get_events(session_id: int) -> List[dict]:
+    flush_writes()
     conn = get_connection()
     rows = conn.execute("SELECT * FROM drowsy_events WHERE session_id = ? ORDER BY timestamp ASC, id ASC", (session_id,)).fetchall()
     conn.close()
