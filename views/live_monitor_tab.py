@@ -22,15 +22,35 @@ POLL_SECONDS = 0.7
 METRIC_EVERY_S = 2.0
 
 
-def _rtc_configuration():
+def _secret(name):
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
     try:
-        from twilio.rest import Client
-        sid, token = os.environ.get("TWILIO_ACCOUNT_SID", "").strip(), os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
-        if sid and token:
-            return {"iceServers": Client(sid, token).tokens.create().ice_servers}
-    except Exception as e:
-        print(f"Twilio TURN fetch failed, falling back to STUN: {e}")
-    return {"iceServers": [{"urls": "stun:stun.l.google.com:19302"}, {"urls": "stun:stun1.l.google.com:19302"}]}
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
+
+
+@st.cache_data(ttl=3000, show_spinner=False)
+def _ice_servers():
+    servers = [{"urls": "stun:stun.l.google.com:19302"}, {"urls": "stun:stun1.l.google.com:19302"}]
+    turn_url, turn_user, turn_pass = _secret("TURN_URL"), _secret("TURN_USERNAME"), _secret("TURN_CREDENTIAL")
+    if turn_url and turn_user and turn_pass:
+        urls = [u.strip() for u in turn_url.split(",") if u.strip()]
+        return servers + [{"urls": urls, "username": turn_user, "credential": turn_pass}]
+    sid, token = _secret("TWILIO_ACCOUNT_SID"), _secret("TWILIO_AUTH_TOKEN")
+    if sid and token:
+        try:
+            from twilio.rest import Client
+            return Client(sid, token).tokens.create().ice_servers
+        except Exception as e:
+            print(f"Twilio TURN fetch failed, falling back to STUN: {e}")
+    return servers
+
+
+def _rtc_configuration():
+    return {"iceServers": _ice_servers()}
 
 
 def set_active_model(name: str):
