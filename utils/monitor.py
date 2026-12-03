@@ -19,8 +19,8 @@ LEVEL_BGR = {"Alert": (80, 200, 60), "Warning": (30, 160, 245), "Danger": (60, 6
 @dataclass
 class FrameResult:
     face_detected: bool = False
-    status: str = "Starting"            # Starting | Calibrating | Monitoring | No face
-    level: str = "Alert"                # Alert | Warning | Danger
+    status: str = "Starting"
+    level: str = "Alert"
     score: float = 0.0
     reasons: List[str] = field(default_factory=list)
     eye_closed: bool = False
@@ -71,6 +71,7 @@ class DriverMonitor:
         self._level = "Alert"
         self._last_t = None
         self._lost_since = None
+        self._mar_hist = deque(maxlen=3)
 
     def set_detector(self, name: str, classifier):
         self.detector, self.classifier = name, classifier
@@ -94,7 +95,6 @@ class DriverMonitor:
         self._level = level
 
     def process(self, frame_bgr: np.ndarray, t: Optional[float] = None, annotate: bool = True):
-        """Returns (FrameResult, annotated_frame_bgr)."""
         t = time.time() if t is None else t
         t0 = time.perf_counter()
         h, w = frame_bgr.shape[:2]
@@ -110,7 +110,8 @@ class DriverMonitor:
             self._lost_since = None
             res.face_detected = True
             res.ear = mean_ear(lm)
-            res.mar = mouth_aspect_ratio(lm)
+            self._mar_hist.append(mouth_aspect_ratio(lm))
+            res.mar = float(sorted(self._mar_hist)[len(self._mar_hist) // 2])
             res.pitch, res.yaw, res.roll = estimate_head_pose(lm, w, h)
             if self._calibrating:
                 self._calibrate_step(res, dt)
@@ -203,7 +204,6 @@ class DriverMonitor:
         return out
 
     def draw_last(self, frame):
-        """Overlay the most recent result on a frame that was not processed (frame skipping)."""
         return self.annotate(frame, self._last_lm, self._last_result)
 
     @property
