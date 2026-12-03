@@ -83,7 +83,6 @@ def stop_alert():
         try { if (window.parent && window.parent.document) { host = window.parent; } } catch (e) { host = window; }
         (host.__dgOsc || []).forEach(function(o) { try { o.stop(); } catch (e) {} });
         host.__dgOsc = [];
-        if (host.__dgVoice) { try { host.__dgVoice.pause(); } catch (e) {} }
       } catch (e) {}
     })();
     </script>
