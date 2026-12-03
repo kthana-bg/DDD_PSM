@@ -6,27 +6,25 @@ from typing import Optional
 import numpy as np
 import cv2
 
-# ---- MediaPipe Face Mesh indices ------------------------------------------------------------
-LEFT_EYE  = [362, 385, 387, 263, 373, 380]     # p1..p6 (same order as the original eye_detection.py)
+
+LEFT_EYE  = [362, 385, 387, 263, 373, 380]
 RIGHT_EYE = [33, 160, 158, 133, 153, 144]
-MOUTH_H   = (78, 308)                          # inner mouth corners
-MOUTH_V   = ((82, 87), (13, 14), (312, 317))   # three inner-lip vertical pairs
+MOUTH_H   = (78, 308)
+MOUTH_V   = ((82, 87), (13, 14), (312, 317))
 POSE_IDX  = dict(nose=1, chin=152, r_eye=33, l_eye=263, r_mouth=61, l_mouth=291)
 
-# Generic 3D face model (mm), camera convention: x right, y down, z away from the camera, origin at the nose tip.
-# With this convention a frontal face gives pitch ~ 0 and a nod (head down) gives a positive pitch.
+
 _MODEL_3D = np.array([
-    (0.0, 0.0, 0.0),            # nose tip
-    (0.0, 63.6, 12.5),          # chin
-    (-43.3, -32.7, 26.0),       # right eye outer corner (appears on the image left)
-    (43.3, -32.7, 26.0),        # left eye outer corner
-    (-28.9, 28.9, 24.1),        # right mouth corner
-    (28.9, 28.9, 24.1),         # left mouth corner
+    (0.0, 0.0, 0.0),
+    (0.0, 63.6, 12.5),
+    (-43.3, -32.7, 26.0),
+    (43.3, -32.7, 26.0),
+    (-28.9, 28.9, 24.1),
+    (28.9, 28.9, 24.1),
 ], dtype=np.float64)
 
 
 def landmarks_to_px(face_landmarks, w: int, h: int) -> np.ndarray:
-    """MediaPipe landmark list (new Tasks API list, or legacy object with .landmark) -> (468,2) pixel array."""
     lms = getattr(face_landmarks, "landmark", face_landmarks)
     return np.array([(l.x * w, l.y * h) for l in lms], dtype=np.float64)
 
@@ -49,7 +47,6 @@ def mouth_aspect_ratio(lm_px: np.ndarray) -> float:
 
 
 def estimate_head_pose(lm_px: np.ndarray, w: int, h: int):
-    """Return (pitch, yaw, roll) in degrees. Pitch > 0 = head tilted down (nodding)."""
     img = np.array([lm_px[POSE_IDX[k]] for k in ("nose", "chin", "r_eye", "l_eye", "r_mouth", "l_mouth")], dtype=np.float64)
     f = float(max(w, h))
     cam = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]], dtype=np.float64)
@@ -62,9 +59,7 @@ def estimate_head_pose(lm_px: np.ndarray, w: int, h: int):
     return wrap(pitch), wrap(yaw), wrap(roll)
 
 
-# ---- eye crop for the CNN ---------------------------------------------------------------------
 def crop_eye(frame_bgr: np.ndarray, eye_pts6: np.ndarray, pad: float = 0.45) -> Optional[np.ndarray]:
-    """Crop the eye with padding proportional to eye width (wider context than the landmark box)."""
     x0, y0 = eye_pts6.min(0); x1, y1 = eye_pts6.max(0)
     w, h = x1 - x0, y1 - y0
     x0, x1, y0, y1 = int(x0 - pad * w), int(x1 + pad * w), int(y0 - pad * w), int(y1 + pad * w)
@@ -75,8 +70,6 @@ def crop_eye(frame_bgr: np.ndarray, eye_pts6: np.ndarray, pad: float = 0.45) -> 
 
 
 def prepare_eye_input(crop_bgr: np.ndarray, size: int = 96) -> np.ndarray:
-    """Match the training pipeline: grayscale (MRL is near-infrared grey) -> 3 channels -> squash-resize
-    -> float32 in 0..255, shape (1,size,size,3). The tflite models contain their own scaling."""
     g = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
     g = cv2.resize(g, (size, size), interpolation=cv2.INTER_AREA)
     return np.repeat(g[None, :, :, None], 3, axis=3).astype(np.float32)
@@ -93,7 +86,6 @@ def _load_interpreter_class():
 
 
 class TFLiteEyeClassifier:
-    """Loads one of the exported .tflite models; returns P(closed) and latency."""
     def __init__(self, tflite_path: str, threshold: float = 0.5, size: int = 96, threads: int = 2):
         Interpreter = _load_interpreter_class()
         self.it = Interpreter(model_path=tflite_path, num_threads=threads); self.it.allocate_tensors()
@@ -107,26 +99,20 @@ class TFLiteEyeClassifier:
         return p, (time.perf_counter() - t0) * 1000.0
 
     def predict_eyes(self, crops):
-        """Mean P(closed) over the available eye crops (both eyes), and total latency."""
         res = [self.predict(c) for c in crops if c is not None]
         if not res: return None, 0.0
         return float(np.mean([p for p, _ in res])), float(sum(t for _, t in res))
 
 
-# ---- temporal indicators ----------------------------------------------------------------------
 class PerclosTracker:
-    """PERCLOS = fraction of the last `window_s` seconds the eyes were closed (time-weighted)."""
     def __init__(self, window_s: float = 30.0, max_gap_s: float = 1.0, blink_s: float = 0.4, reopen_s: float = 0.2):
         self.window_s, self.max_gap_s, self.blink_s, self.reopen_s = window_s, max_gap_s, blink_s, reopen_s
-        self.buf = deque()   # (t, closed)
+        self.buf = deque()
         self.closed_since: Optional[float] = None
         self._last_closed_t: Optional[float] = None
         self._last_t: Optional[float] = None
 
     def update(self, closed: bool, t: Optional[float] = None) -> float:
-        """Closures shorter than `blink_s` are normal blinks and are not counted. A single open frame inside a
-        closure (landmark jitter) shorter than `reopen_s` does not end it. After a long gap between frames (lag)
-        a running closure is restarted, because we cannot know what happened in the gap."""
         t = time.time() if t is None else t
         if self._last_t is not None and t - self._last_t > self.max_gap_s:
             self.closed_since = self._last_closed_t = None
@@ -135,7 +121,7 @@ class PerclosTracker:
             if self.closed_since is None: self.closed_since = t
             self._last_closed_t = t
         elif self.closed_since is not None and self._last_closed_t is not None and t - self._last_closed_t < self.reopen_s:
-            closed = True                                  # brief open flicker inside a closure
+            closed = True
         else:
             self.closed_since = self._last_closed_t = None
         counted = bool(closed) and self.closed_since is not None and (self._last_closed_t - self.closed_since) >= self.blink_s
@@ -149,7 +135,7 @@ class PerclosTracker:
         tot = closed = 0.0
         for (t0, c), (t1, _) in zip(self.buf, list(self.buf)[1:]):
             dt = min(t1 - t0, self.max_gap_s); tot += dt; closed += dt if c else 0.0
-        return closed / max(tot, 0.5 * self.window_s) if tot > 0 else 0.0   # a short history must not inflate PERCLOS
+        return closed / max(tot, 0.5 * self.window_s) if tot > 0 else 0.0
 
     def closure_duration(self, t: Optional[float] = None) -> float:
         t = time.time() if t is None else t
@@ -157,18 +143,40 @@ class PerclosTracker:
 
 
 class HoldTrigger:
-    """Fires one event when `active` holds continuously for `min_s` (yawn: MAR high; nod: pitch low)."""
-    def __init__(self, min_s: float, memory_s: float = 300.0):
-        self.min_s, self.memory_s, self.t_on, self.fired, self.events = min_s, memory_s, None, False, deque()
+    def __init__(self, min_s: float, memory_s: float = 300.0, grace_s: float = 0.0, min_fraction: float = 1.0):
+        self.min_s, self.memory_s, self.grace_s, self.min_fraction = min_s, memory_s, grace_s, min_fraction
+        self.t_on, self.fired, self.events = None, False, deque()
+        self._last_active, self._win = None, deque()
 
     def update(self, active: bool, t: Optional[float] = None) -> bool:
         t = time.time() if t is None else t
         while self.events and t - self.events[0] > self.memory_s: self.events.popleft()
-        if not active: self.t_on, self.fired = None, False; return False
+        if active:
+            self._last_active = t
+        bridged = (not active and self.grace_s > 0 and self.t_on is not None
+                   and self._last_active is not None and t - self._last_active <= self.grace_s)
+        if not active and not bridged:
+            self.t_on, self.fired, self._last_active = None, False, None
+            self._win.clear()
+            return False
         self.t_on = t if self.t_on is None else self.t_on
-        if not self.fired and t - self.t_on >= self.min_s:
+        self._win.append((t, bool(active)))
+        while len(self._win) > 2 and t - self._win[1][0] >= self.min_s: self._win.popleft()
+        if not self.fired and self.sustained(t):
             self.fired = True; self.events.append(t); return True
         return False
+
+    def _fraction(self) -> float:
+        w = list(self._win)
+        if len(w) < 2: return 1.0
+        total = on = 0.0
+        for (t0, a), (t1, _) in zip(w, w[1:]):
+            d = min(t1 - t0, 1.0); total += d; on += d if a else 0.0
+        return on / total if total > 0 else 1.0
+
+    def sustained(self, t: Optional[float] = None) -> bool:
+        t = time.time() if t is None else t
+        return self.t_on is not None and (t - self.t_on) >= self.min_s and self._fraction() >= self.min_fraction
 
     @property
     def count(self) -> int: return len(self.events)
@@ -178,22 +186,21 @@ class HoldTrigger:
 
 @dataclass
 class Thresholds:
-    ear_closed: float = 0.20      # EAR below this = closed (replaced by per-driver calibration)
-    cnn_closed: float = 0.50      # P(closed) threshold (val-tuned value from the results JSON)
+    ear_closed: float = 0.20
+    cnn_closed: float = 0.50
     mar_yawn: float = 0.60
-    pitch_nod: float = 15.0       # degrees below the driver's neutral pitch
+    pitch_nod: float = 15.0
     yawn_hold_s: float = 1.2
     nod_hold_s: float = 1.0
-    perclos_alert: float = 0.20   # PERCLOS at which the eye component saturates (0.15-0.25 in the literature)
-    microsleep_s: float = 1.5     # continuous eye closure (seconds) that raises Danger immediately
-    blink_s: float = 0.4          # closures shorter than this are normal blinks and are ignored
+    perclos_alert: float = 0.20
+    microsleep_s: float = 1.5
+    blink_s: float = 0.4
     warn_score: float = 30.0
     danger_score: float = 60.0
     pitch_neutral: float = 0.0
 
 
 def calibrate(ear_open_samples, mar_closed_samples, pitch_samples, base: Thresholds = Thresholds()) -> Thresholds:
-    """Per-driver thresholds from ~10 s of calm, eyes-open, mouth-closed, looking-ahead frames."""
     t = Thresholds(**vars(base))
     t.ear_closed = float(np.clip(0.70 * np.median(ear_open_samples), 0.12, 0.25))
     t.mar_yawn = float(max(0.45, np.median(mar_closed_samples) + 0.35))
@@ -204,7 +211,7 @@ def calibrate(ear_open_samples, mar_closed_samples, pitch_samples, base: Thresho
 @dataclass
 class DrowsinessState:
     score: float = 0.0
-    level: str = "Alert"                 # Alert | Warning | Danger
+    level: str = "Alert"
     perclos: float = 0.0
     closure_s: float = 0.0
     yawns: int = 0
@@ -213,27 +220,25 @@ class DrowsinessState:
 
 
 class DrowsinessFusion:
-    """Transparent rule-based fusion of the four indicators -> score 0-100 and a graded alert level.
-    Weights are design choices (eye 0.5, yawn 0.25, head 0.25); tune them on the validation videos."""
     def __init__(self, th: Thresholds = Thresholds(), window_s: float = 30.0):
         self.th, self.perclos = th, PerclosTracker(window_s, blink_s=th.blink_s)
-        self.yawn, self.nod = HoldTrigger(th.yawn_hold_s), HoldTrigger(th.nod_hold_s)
+        self.yawn = HoldTrigger(th.yawn_hold_s, grace_s=0.5, min_fraction=0.7)
+        self.nod = HoldTrigger(th.nod_hold_s)
 
     def set_thresholds(self, th: Thresholds):
         self.th = th; self.yawn.min_s = th.yawn_hold_s; self.nod.min_s = th.nod_hold_s; self.perclos.blink_s = th.blink_s
 
     def lost_face(self):
-        """Face not visible: stop the running closure / yawn / nod timers (counts are kept)."""
         self.perclos.closed_since = None; self.yawn.t_on = self.nod.t_on = None
-        self.yawn.fired = self.nod.fired = False
+        self.yawn.fired = self.nod.fired = False; self.yawn._win.clear(); self.nod._win.clear()
 
     def update(self, eye_closed: bool, mar: float, pitch: float, t: Optional[float] = None) -> DrowsinessState:
         t = time.time() if t is None else t; th = self.th
         perclos = self.perclos.update(eye_closed, t); closure = self.perclos.closure_duration(t)
         self.yawn.update(mar > th.mar_yawn, t); self.nod.update((pitch - th.pitch_neutral) > th.pitch_nod, t)
         eye = min(1.0, max(perclos / th.perclos_alert, closure / th.microsleep_s))
-        yaw = 1.0 if self.yawn.holding and (t - self.yawn.t_on) >= th.yawn_hold_s else min(1.0, self.yawn.count / 2)
-        head = 1.0 if self.nod.holding and (t - self.nod.t_on) >= th.nod_hold_s else min(1.0, self.nod.count / 2)
+        yaw = 1.0 if self.yawn.sustained(t) else min(1.0, self.yawn.count / 2)
+        head = 1.0 if self.nod.sustained(t) else min(1.0, self.nod.count / 2)
         score = 100.0 * (0.50 * eye + 0.25 * yaw + 0.25 * head)
         reasons = [r for r, on in (("eye closure (PERCLOS)", eye >= 0.6), ("yawning", yaw >= 0.5), ("head nodding", head >= 0.5)) if on]
         level = "Danger" if (score >= th.danger_score or closure >= th.microsleep_s) else "Warning" if score >= th.warn_score else "Alert"
@@ -242,7 +247,7 @@ class DrowsinessFusion:
 
 
 SENSITIVITY = {
-    # microsleep_s = how long the eyes must stay closed (seconds) before a Danger alert fires
+
     "Low (fewer alerts)":     dict(perclos_alert=0.30, microsleep_s=2.5, warn_score=40.0, danger_score=70.0),
     "Normal":                 dict(perclos_alert=0.20, microsleep_s=1.5, warn_score=30.0, danger_score=60.0),
     "High (earlier alerts)":  dict(perclos_alert=0.15, microsleep_s=0.8, warn_score=25.0, danger_score=50.0),
