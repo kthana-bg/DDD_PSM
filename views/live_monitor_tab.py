@@ -22,40 +22,15 @@ POLL_SECONDS = 0.7
 METRIC_EVERY_S = 2.0
 
 
-_RTC_NOTE = {"text": "", "ok": False}
-
-
 def _rtc_configuration():
-    sid, token = os.environ.get("TWILIO_ACCOUNT_SID", "").strip(), os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
-    if not (sid and token):
-        _RTC_NOTE.update(text="No relay server: TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN are missing in Secrets. Only STUN is used.", ok=False)
-    else:
-        try:
-            from twilio.rest import Client
-            servers = Client(sid, token).tokens.create().ice_servers
-            _RTC_NOTE.update(text=f"Twilio relay server is active ({len(servers)} servers).", ok=True)
-            return {"iceServers": servers}
-        except Exception as e:
-            print(f"Twilio TURN fetch failed, falling back to STUN: {e}")
-            _RTC_NOTE.update(text=f"No relay server: Twilio refused the request. {type(e).__name__}: {e}", ok=False)
+    try:
+        from twilio.rest import Client
+        sid, token = os.environ.get("TWILIO_ACCOUNT_SID", "").strip(), os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+        if sid and token:
+            return {"iceServers": Client(sid, token).tokens.create().ice_servers}
+    except Exception as e:
+        print(f"Twilio TURN fetch failed, falling back to STUN: {e}")
     return {"iceServers": [{"urls": "stun:stun.l.google.com:19302"}, {"urls": "stun:stun1.l.google.com:19302"}]}
-
-
-def _connection_diagnostics():
-    import logging
-    from importlib import metadata
-    with st.expander("Connection diagnostics"):
-        (st.success if _RTC_NOTE["ok"] else st.error)(_RTC_NOTE["text"])
-        versions = []
-        for name in ("streamlit", "streamlit-webrtc", "aiortc", "aioice", "av", "mediapipe"):
-            try:
-                versions.append(f"{name} {metadata.version(name)}")
-            except Exception:
-                versions.append(f"{name} not installed")
-        st.caption("Installed: " + ", ".join(versions))
-        debug = st.checkbox("Write connection details to the app log", key="webrtc_debug")
-        for name in ("aioice", "aiortc", "streamlit_webrtc"):
-            logging.getLogger(name).setLevel(logging.DEBUG if debug else logging.WARNING)
 
 
 @st.cache_resource(show_spinner="Loading face tracking...")
@@ -271,7 +246,6 @@ def render_live_tab(user_id: int):
         if ctx.video_processor:
             ctx.video_processor.set_provider(provider)
             ctx.video_processor.configure(st.session_state["active_model"], st.session_state["sensitivity"], st.session_state["recal_id"])
-        _connection_diagnostics()
         if not ctx.state.playing:
             st.caption("Click **START** in the video box above and allow camera access.")
         keep_awake(st.session_state.get("keep_awake_enabled", True))
