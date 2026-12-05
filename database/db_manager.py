@@ -1,7 +1,7 @@
 import os
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 
@@ -185,14 +185,14 @@ def flush_writes(timeout: float = 8.0):
 
 
 def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
 def initialize_database():
     conn = get_connection()
     c = conn.cursor()
     PK = "SERIAL PRIMARY KEY" if USE_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
-    NOW = "to_char(now(), 'YYYY-MM-DD HH24:MI:SS')" if USE_PG else "CURRENT_TIMESTAMP"
+    NOW = "to_char(now() at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS')" if USE_PG else "CURRENT_TIMESTAMP"
     c.execute(f"""CREATE TABLE IF NOT EXISTS users (
         id {PK},
         username TEXT UNIQUE NOT NULL,
