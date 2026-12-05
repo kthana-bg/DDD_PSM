@@ -12,6 +12,7 @@ from utils.mobile_support import keep_awake, notify_alert, render_notification_b
 from utils.model_loader import BASELINE, DESCRIPTIONS, MODEL_ORDER, available_models, default_model
 from utils.monitor import FrameResult
 from utils.voice_alert import maybe_speak_alert, render_voice_controls
+from utils.timezone import fmt_epoch
 
 CAMERA_PRESETS = {
     "Standard (640x480)": (640, 480, 20),
@@ -107,7 +108,7 @@ def _events_list():
     for e in ev:
         col = level_color(e["level"])
         st.markdown(f"<div class='dg-event' style='border-left:3px solid {col}'><b style='color:{col}'>{e['level']}</b> · "
-                    f"{time.strftime('%H:%M:%S', time.localtime(e['t']))} · {', '.join(e['reasons']) or 'score threshold'}</div>",
+                    f"{fmt_epoch(e['t'])} · {', '.join(e['reasons']) or 'score threshold'}</div>",
                     unsafe_allow_html=True)
 
 
