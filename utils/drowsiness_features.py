@@ -178,6 +178,10 @@ class HoldTrigger:
         t = time.time() if t is None else t
         return self.t_on is not None and (t - self.t_on) >= self.min_s and self._fraction() >= self.min_fraction
 
+    def recent_weight(self, t: Optional[float] = None, decay_s: float = 45.0, weight: float = 0.6) -> float:
+        t = time.time() if t is None else t
+        return sum(max(0.0, weight * (1.0 - (t - e) / decay_s)) for e in self.events if t >= e)
+
     @property
     def count(self) -> int: return len(self.events)
     @property
@@ -198,6 +202,8 @@ class Thresholds:
     warn_score: float = 30.0
     danger_score: float = 60.0
     pitch_neutral: float = 0.0
+    cue_decay_s: float = 45.0
+    cue_event_weight: float = 0.6
 
 
 def calibrate(ear_open_samples, mar_closed_samples, pitch_samples, base: Thresholds = Thresholds()) -> Thresholds:
@@ -237,8 +243,8 @@ class DrowsinessFusion:
         perclos = self.perclos.update(eye_closed, t); closure = self.perclos.closure_duration(t)
         self.yawn.update(mar > th.mar_yawn, t); self.nod.update((pitch - th.pitch_neutral) > th.pitch_nod, t)
         eye = min(1.0, max(perclos / th.perclos_alert, closure / th.microsleep_s))
-        yaw = 1.0 if self.yawn.sustained(t) else min(1.0, self.yawn.count / 2)
-        head = 1.0 if self.nod.sustained(t) else min(1.0, self.nod.count / 2)
+        yaw = 1.0 if self.yawn.sustained(t) else min(1.0, self.yawn.recent_weight(t, th.cue_decay_s, th.cue_event_weight))
+        head = 1.0 if self.nod.sustained(t) else min(1.0, self.nod.recent_weight(t, th.cue_decay_s, th.cue_event_weight))
         score = 100.0 * (0.50 * eye + 0.25 * yaw + 0.25 * head)
         reasons = [r for r, on in (("eye closure (PERCLOS)", eye >= 0.6), ("yawning", yaw >= 0.5), ("head nodding", head >= 0.5)) if on]
         level = "Danger" if (score >= th.danger_score or closure >= th.microsleep_s) else "Warning" if score >= th.warn_score else "Alert"
