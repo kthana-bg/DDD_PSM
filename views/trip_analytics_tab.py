@@ -7,6 +7,7 @@ from database.db_manager import delete_session, get_events, get_metrics, get_ses
 from views.ui import CARD_BG, CHART_THEME, banner, button, card, download_button, gauge, level_color, plot, table
 from utils.report import build_trip_pdf
 from utils.summary import fmt_duration, summarize, to_frames
+from utils.timezone import fmt_local, user_tz
 
 LEVEL_BAND = [(0, 30, "rgba(46,204,113,0.08)"), (30, 60, "rgba(243,156,18,0.10)"), (60, 100, "rgba(231,76,60,0.12)")]
 
@@ -61,7 +62,7 @@ def render_trip_summary(session_id: int, key: str = "sum"):
         return
     metrics, events = get_metrics(session_id), get_events(session_id)
     s = summarize(session, metrics, events)
-    st.markdown(f"#### Trip summary &nbsp;·&nbsp; {session['started_at'].replace('T', ' ')}")
+    st.markdown(f"#### Trip summary &nbsp;·&nbsp; {fmt_local(session['started_at'])}")
     banner(s["verdict_level"].upper() if s["samples"] else "NO DATA", s["verdict"], level_color(s["verdict_level"]))
     if not s["samples"]:
         st.caption("No monitoring data was recorded for this trip (the face was not visible or the trip was very short).")
@@ -79,7 +80,7 @@ def render_trip_summary(session_id: int, key: str = "sum"):
     c[2].metric("Peak PERCLOS", f"{s['max_perclos'] * 100:.0f}%")
     c[3].metric("Longest eye closure", f"{s['longest_closure_s']:.1f} s")
 
-    m, e = to_frames(metrics, events)
+    m, e = to_frames(metrics, events, user_tz())
     plot(score_timeline(m, e), key=f"{key}_tl")
     left, right = st.columns([2, 1])
     with left:
@@ -98,7 +99,7 @@ def render_trip_summary(session_id: int, key: str = "sum"):
         d["perclos"] = (d["perclos"] * 100).round(0).astype(int).astype(str) + "%"
         d.columns = ["Time", "Level", "Cause", "Score", "PERCLOS"]
         table(d)
-    download_button("Download trip report (PDF)", build_trip_pdf(session, s, metrics, events, (st.session_state.get("user") or {}).get("full_name", "")),
+    download_button("Download trip report (PDF)", build_trip_pdf(session, s, metrics, events, (st.session_state.get("user") or {}).get("full_name", ""), user_tz()),
                     f"trip_{session_id}_report.pdf", mime="application/pdf", key=f"{key}_pdf")
 
 
@@ -115,7 +116,7 @@ def render_analytics_tab(user_id: int):
         if s["ended_at"]:
             from datetime import datetime
             dur = (datetime.fromisoformat(s["ended_at"]) - datetime.fromisoformat(s["started_at"])).total_seconds()
-        rows.append({"Trip": s["id"], "Started": s["started_at"].replace("T", " "), "Duration": fmt_duration(dur) if s["ended_at"] else "in progress",
+        rows.append({"Trip": s["id"], "Started": fmt_local(s["started_at"]), "Duration": fmt_duration(dur) if s["ended_at"] else "in progress",
                      "Warnings": s["n_warning"], "Danger": s["n_danger"], "Peak score": round(s["peak_score"] or 0),
                      "Detector": s["detector"]})
     df = pd.DataFrame(rows)
@@ -132,7 +133,7 @@ def render_analytics_tab(user_id: int):
     table(df)
 
     ids = [s["id"] for s in sessions]
-    choice = st.selectbox("Open a trip", ids, format_func=lambda i: f"Trip {i} · {next(s['started_at'] for s in sessions if s['id'] == i).replace('T', ' ')}", key="hist_select")
+    choice = st.selectbox("Open a trip", ids, format_func=lambda i: f"Trip {i} · {fmt_local(next(s['started_at'] for s in sessions if s['id'] == i))}", key="hist_select")
     render_trip_summary(choice, key="hist")
     with st.expander("Delete this trip"):
         if button("Delete trip permanently", key="hist_delete"):
