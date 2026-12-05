@@ -1,25 +1,26 @@
-# trip summary
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
 
 import pandas as pd
 
-SAMPLE_INTERVAL_S = 2.0   # the live tab stores one metric row per poll
+SAMPLE_INTERVAL_S = 2.0
 
 
-def to_frames(metrics: List[dict], events: List[dict]):
+def to_frames(metrics: List[dict], events: List[dict], tz=None):
     m = pd.DataFrame(metrics)
     e = pd.DataFrame(events)
     for df in (m, e):
         if not df.empty:
             df["time"] = pd.to_datetime(df["timestamp"])
+            if tz is not None:
+                df["time"] = df["time"].dt.tz_localize("UTC").dt.tz_convert(tz).dt.tz_localize(None)
     return m, e
 
 
 def summarize(session: dict, metrics: List[dict], events: List[dict]) -> dict:
     m, e = to_frames(metrics, events)
     start = datetime.fromisoformat(session["started_at"])
-    end = datetime.fromisoformat(session["ended_at"]) if session.get("ended_at") else datetime.now()
+    end = datetime.fromisoformat(session["ended_at"]) if session.get("ended_at") else datetime.now(timezone.utc).replace(tzinfo=None)
     out = dict(duration_s=max(0.0, (end - start).total_seconds()), samples=len(m),
                warnings=int((e["level"] == "Warning").sum()) if not e.empty else 0,
                dangers=int((e["level"] == "Danger").sum()) if not e.empty else 0,
