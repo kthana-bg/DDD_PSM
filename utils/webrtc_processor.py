@@ -22,6 +22,7 @@ class DrowsinessProcessor(VideoProcessorBase):
         self._cfg = dict(model=BASELINE, sensitivity="Normal", recal=0)
         self._applied = dict(model=None, sensitivity=None, recal=0)
         self._provider = None
+        self.last_frame_at = 0.0
 
     def set_provider(self, provider):
         self._provider = provider
@@ -58,6 +59,7 @@ class DrowsinessProcessor(VideoProcessorBase):
         return self._monitor
 
     def recv(self, frame: "av.VideoFrame") -> "av.VideoFrame":
+        self.last_frame_at = time.time()
         img = frame.to_ndarray(format="bgr24")
         mon = self._ensure_monitor()
         if mon is None:
