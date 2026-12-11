@@ -3,7 +3,7 @@ import time
 
 import streamlit as st
 
-from database.db_manager import end_session, save_event, save_metric, start_session
+from database.db_manager import close_stale_sessions, end_session, save_event, save_metric, start_session
 from views.trip_analytics_tab import render_trip_summary
 from views.ui import banner, button, card, gauge, level_color, plot
 from utils.alerts import AlertManager, play_alert, stop_alert
@@ -21,6 +21,7 @@ CAMERA_PRESETS = {
 }
 POLL_SECONDS = 0.7
 METRIC_EVERY_S = 2.0
+CAMERA_LOST_S = 6.0
 
 
 def _rtc_configuration():
@@ -143,7 +144,6 @@ def _render_panel(res: FrameResult):
 
 
 def _handle_result(proc, res: FrameResult, user: dict):
-    """Persist events/metrics and fire alerts. Runs on each poll."""
     sid, uid = st.session_state["session_id"], st.session_state["user_id"]
     for e in proc.pop_events():
         save_event(sid, uid, e["level"], e["reasons"], e["score"], e["perclos"])
@@ -168,8 +168,36 @@ def _handle_result(proc, res: FrameResult, user: dict):
                          vibrate=st.session_state.get("vibrate_enabled", True))
 
 
+def _finish_trip(auto: bool = False):
+    sid = st.session_state.get("session_id")
+    if sid:
+        end_session(sid)
+    st.session_state.update(monitoring_active=False, finished_session_id=sid, session_start=None,
+                            cam_seen=False, cam_lost_since=None, auto_ended=auto)
+    st.session_state["alert_mgr"].reset()
+
+
+def _camera_lost(proc) -> bool:
+    now = time.time()
+    last = getattr(proc, "last_frame_at", 0.0) if proc is not None else 0.0
+    if last and now - last < CAMERA_LOST_S:
+        st.session_state["cam_seen"] = True
+        st.session_state["cam_lost_since"] = None
+        return False
+    if not st.session_state.get("cam_seen"):
+        return False
+    if last:
+        return True
+    since = st.session_state.get("cam_lost_since") or now
+    st.session_state["cam_lost_since"] = since
+    return now - since >= CAMERA_LOST_S
+
+
 def _live_panel(ctx):
     proc = ctx.video_processor if ctx else None
+    if st.session_state.get("monitoring_active") and _camera_lost(proc):
+        _finish_trip(auto=True)
+        st.rerun()
     res = proc.get_result() if proc else FrameResult()
     if proc is not None:
         if proc.error:
@@ -192,6 +220,10 @@ else:
 
 def render_live_tab(user_id: int):
     _init_state()
+    active = st.session_state["session_id"] if st.session_state["monitoring_active"] else None
+    closed = close_stale_sessions(user_id, active)
+    if closed and not st.session_state["monitoring_active"]:
+        st.session_state["interrupted_notice"] = len(closed)
     st.header("Live Monitor")
     try:
         from streamlit_webrtc import RTCConfiguration, WebRtcMode, webrtc_streamer
@@ -203,16 +235,17 @@ def render_live_tab(user_id: int):
     c1, c2, c3 = st.columns(3)
     with c1:
         if button("Start trip", key="trip_start", type="primary", disabled=st.session_state["monitoring_active"]):
+            close_stale_sessions(user_id, None, 0.0)
+            st.session_state.pop("interrupted_notice", None)
             st.session_state.update(monitoring_active=True, session_start=time.time(), recent_events=[], finished_session_id=None,
-                                    last_metric_save=0.0, recal_id=st.session_state["recal_id"] + 1)
+                                    last_metric_save=0.0, recal_id=st.session_state["recal_id"] + 1,
+                                    cam_seen=False, cam_lost_since=None, auto_ended=False)
             st.session_state["session_id"] = start_session(user_id, st.session_state["active_model"], st.session_state["sensitivity"])
             st.session_state["alert_mgr"].reset()
             st.rerun()
     with c2:
         if button("End trip and show summary", key="trip_stop", disabled=not st.session_state["monitoring_active"]):
-            end_session(st.session_state["session_id"])
-            st.session_state.update(monitoring_active=False, finished_session_id=st.session_state["session_id"], session_start=None)
-            st.session_state["alert_mgr"].reset()
+            _finish_trip()
             keep_awake(False)
             st.rerun()
     with c3:
@@ -225,6 +258,11 @@ def render_live_tab(user_id: int):
 
     if not st.session_state["monitoring_active"]:
         keep_awake(False)
+        if st.session_state.pop("auto_ended", False):
+            st.warning("The camera stopped or the connection was lost, so the trip was ended automatically and saved.")
+        notice = st.session_state.pop("interrupted_notice", 0)
+        if notice:
+            st.info("Your previous trip was interrupted (the page was refreshed or closed), so it was ended automatically and saved in Trip History.")
         if st.session_state.get("finished_session_id"):
             render_trip_summary(st.session_state["finished_session_id"], key="live_sum")
         return
