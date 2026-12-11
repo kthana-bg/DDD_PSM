@@ -49,7 +49,7 @@ def _local(ts, tz, fmt="%Y-%m-%d %H:%M:%S"):
 def build_trip_pdf(session: dict, summary: dict, metrics: list, events: list, full_name: str = "", tz=None) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
-                            title=f"VisionMate trip {session['id']}", author="VisionMate")
+                            title=f"VisionMate trip {session.get('trip_no', session['id'])}", author="VisionMate")
     ss = getSampleStyleSheet()
     h1 = ParagraphStyle("h1", parent=ss["Title"], fontSize=20, alignment=0, spaceAfter=2)
     h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, spaceBefore=12, spaceAfter=5)
@@ -71,7 +71,7 @@ def build_trip_pdf(session: dict, summary: dict, metrics: list, events: list, fu
           Paragraph("Real-Time Driver Drowsiness Detection", small), Spacer(1, 8)]
     started = _local(session["started_at"], tz)
     ended = _local(session["ended_at"], tz) if session.get("ended_at") else "in progress"
-    el.append(tbl([["Driver", full_name or "-", "Trip number", str(session["id"])],
+    el.append(tbl([["Driver", full_name or "-", "Trip number", str(session.get("trip_no", session["id"]))],
                    ["Started", started, "Ended", ended],
                    ["Duration", fmt_duration(summary["duration_s"]), "Detector", str(session.get("detector", "-"))],
                    ["Sensitivity", str(session.get("sensitivity", "-")), "Samples", str(summary["samples"])]],
