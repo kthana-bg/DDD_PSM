@@ -3,7 +3,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from database.db_manager import delete_session, get_events, get_metrics, get_session, get_sessions
+from database.db_manager import close_stale_sessions, delete_session, get_events, get_metrics, get_session, get_sessions
 from views.ui import CARD_BG, CHART_THEME, banner, button, card, download_button, gauge, level_color, plot, table
 from utils.report import build_trip_pdf
 from utils.summary import fmt_duration, summarize, to_frames
@@ -100,11 +100,12 @@ def render_trip_summary(session_id: int, key: str = "sum"):
         d.columns = ["Time", "Level", "Cause", "Score", "PERCLOS"]
         table(d)
     download_button("Download trip report (PDF)", build_trip_pdf(session, s, metrics, events, (st.session_state.get("user") or {}).get("full_name", ""), user_tz()),
-                    f"trip_{session_id}_report.pdf", mime="application/pdf", key=f"{key}_pdf")
+                    f"trip_{session.get('trip_no', session_id)}_report.pdf", mime="application/pdf", key=f"{key}_pdf")
 
 
 def render_analytics_tab(user_id: int):
     st.header("Trip History")
+    close_stale_sessions(user_id, st.session_state.get("session_id") if st.session_state.get("monitoring_active") else None)
     sessions = get_sessions(user_id)
     if not sessions:
         st.info("No trips recorded yet. Start a trip in the Live Monitor tab; each trip is summarised here when it ends.")
@@ -116,7 +117,7 @@ def render_analytics_tab(user_id: int):
         if s["ended_at"]:
             from datetime import datetime
             dur = (datetime.fromisoformat(s["ended_at"]) - datetime.fromisoformat(s["started_at"])).total_seconds()
-        rows.append({"Trip": s["id"], "Started": fmt_local(s["started_at"]), "Duration": fmt_duration(dur) if s["ended_at"] else "in progress",
+        rows.append({"Trip": s["trip_no"], "Started": fmt_local(s["started_at"]), "Duration": fmt_duration(dur) if s["ended_at"] else "in progress",
                      "Warnings": s["n_warning"], "Danger": s["n_danger"], "Peak score": round(s["peak_score"] or 0),
                      "Detector": s["detector"]})
     df = pd.DataFrame(rows)
@@ -133,7 +134,8 @@ def render_analytics_tab(user_id: int):
     table(df)
 
     ids = [s["id"] for s in sessions]
-    choice = st.selectbox("Open a trip", ids, format_func=lambda i: f"Trip {i} · {fmt_local(next(s['started_at'] for s in sessions if s['id'] == i))}", key="hist_select")
+    info = {s["id"]: s for s in sessions}
+    choice = st.selectbox("Open a trip", ids, format_func=lambda i: f"Trip {info[i]['trip_no']} · {fmt_local(info[i]['started_at'])}", key="hist_select")
     render_trip_summary(choice, key="hist")
     with st.expander("Delete this trip"):
         if button("Delete trip permanently", key="hist_delete"):
