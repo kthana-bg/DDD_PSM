@@ -281,9 +281,38 @@ def end_session(session_id: int):
 
 def get_session(session_id: int) -> Optional[dict]:
     conn = get_connection()
-    row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    row = conn.execute("""
+        SELECT s.*,
+               (SELECT COUNT(*) FROM sessions x WHERE x.user_id = s.user_id AND x.id <= s.id) AS trip_no
+        FROM sessions s WHERE s.id = ?""", (session_id,)).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+def close_stale_sessions(user_id: int, active_id: Optional[int] = None, max_idle_s: float = 10.0) -> List[int]:
+    flush_writes()
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT s.id, s.started_at,
+               (SELECT MAX(m.timestamp) FROM metrics m WHERE m.session_id = s.id) AS last_ts
+        FROM sessions s WHERE s.user_id = ? AND s.ended_at IS NULL""", (user_id,)).fetchall()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    closed = []
+    for r in rows:
+        if active_id is not None and r["id"] == active_id:
+            continue
+        last = r["last_ts"] if r["last_ts"] and r["last_ts"] > r["started_at"] else r["started_at"]
+        try:
+            idle = (now - datetime.fromisoformat(last)).total_seconds()
+        except ValueError:
+            idle = max_idle_s
+        if idle >= max_idle_s:
+            conn.execute("UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL", (last, r["id"]))
+            closed.append(r["id"])
+    if closed:
+        conn.commit()
+    conn.close()
+    return closed
 
 
 def get_sessions(user_id: int, limit: int = 50) -> List[dict]:
@@ -291,6 +320,7 @@ def get_sessions(user_id: int, limit: int = 50) -> List[dict]:
     conn = get_connection()
     rows = conn.execute("""
         SELECT s.*,
+               (SELECT COUNT(*) FROM sessions x WHERE x.user_id = s.user_id AND x.id <= s.id) AS trip_no,
                (SELECT COUNT(*) FROM drowsy_events e WHERE e.session_id = s.id AND e.level = 'Warning') AS n_warning,
                (SELECT COUNT(*) FROM drowsy_events e WHERE e.session_id = s.id AND e.level = 'Danger') AS n_danger,
                (SELECT MAX(score) FROM metrics m WHERE m.session_id = s.id) AS peak_score,
