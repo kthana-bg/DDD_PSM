@@ -11,12 +11,25 @@ def _cfg(name: str, default: str = "") -> str:
     if value:
         return value.strip()
     try:
-        value = st.secrets.get(name)
+        secrets = st.secrets
+        value = secrets.get(name)
         if value:
             return str(value).strip()
+        for _, section in secrets.items():
+            if not isinstance(section, str) and hasattr(section, "get"):
+                value = section.get(name)
+                if value:
+                    return str(value).strip()
     except Exception:
         pass
     return default
+
+
+REQUIRED = ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "APP_BASE_URL")
+
+
+def missing_settings() -> list:
+    return [k for k in REQUIRED if not _cfg(k)]
 
 
 def base_url() -> str:
@@ -24,18 +37,19 @@ def base_url() -> str:
 
 
 def email_configured() -> bool:
-    return all(_cfg(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "APP_BASE_URL"))
+    return not missing_settings()
 
 
-def send_email(to: str, subject: str, text: str, html: str = "") -> bool:
-    host, user, password = _cfg("SMTP_HOST"), _cfg("SMTP_USER"), _cfg("SMTP_PASSWORD")
+def send_email(to: str, subject: str, text: str, html: str = "") -> str:
+    host, user = _cfg("SMTP_HOST"), _cfg("SMTP_USER")
+    password = _cfg("SMTP_PASSWORD").replace(" ", "")
     sender = _cfg("SMTP_FROM", user)
     try:
         port = int(_cfg("SMTP_PORT", "587"))
     except ValueError:
         port = 587
     if not (host and user and password and to):
-        return False
+        return "the email settings are incomplete"
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sender
@@ -54,6 +68,10 @@ def send_email(to: str, subject: str, text: str, html: str = "") -> bool:
                 server.starttls(context=context)
                 server.login(user, password)
                 server.send_message(msg)
-        return True
-    except Exception:
-        return False
+        return ""
+    except smtplib.SMTPAuthenticationError:
+        return "the mail server refused the login: check SMTP_USER and use a Gmail App Password"
+    except smtplib.SMTPRecipientsRefused:
+        return "the mail server refused the recipient address"
+    except (smtplib.SMTPException, OSError) as exc:
+        return f"could not reach the mail server ({type(exc).__name__}): check SMTP_HOST and SMTP_PORT"
