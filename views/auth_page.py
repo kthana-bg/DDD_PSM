@@ -3,7 +3,8 @@ import time
 import streamlit as st
 
 from views.ui import APP_NAME, APP_TAGLINE, button
-from utils.auth_utils import login_user, register_user
+from utils.auth_utils import (PASSWORD_RULES, complete_password_reset, login_user, register_user, request_password_reset,
+                              verify_reset_token)
 
 
 def _login_form():
@@ -27,11 +28,52 @@ def _register_form():
     with st.form("register_form", clear_on_submit=False):
         full_name = st.text_input("Full name", placeholder="e.g. Keerthana Bale Murali", key="reg_fullname")
         username = st.text_input("Username", key="reg_username", help="3-30 letters, numbers, . _ -")
-        password = st.text_input("Password", type="password", key="reg_password", help="At least 6 characters")
+        email = st.text_input("Email", key="reg_email", placeholder="name@example.com",
+                              help="Used to send your username and a password reset link if you forget them")
+        password = st.text_input("Password", type="password", key="reg_password", help=PASSWORD_RULES)
+        confirm = st.text_input("Confirm password", type="password", key="reg_confirm")
+        st.caption(PASSWORD_RULES)
         submitted = st.form_submit_button("Create account", type="primary")
     if submitted:
-        result = register_user(full_name, username, password)
+        if password != confirm:
+            st.error("The two passwords do not match.")
+            return
+        result = register_user(full_name, username, email, password)
         (st.success if result["success"] else st.error)(result["message"])
+
+
+def _forgot_form():
+    st.caption("Enter the email address you registered with. We will email your username and a link to set a new password.")
+    with st.form("forgot_form", clear_on_submit=False):
+        email = st.text_input("Email", key="forgot_email", placeholder="name@example.com")
+        submitted = st.form_submit_button("Send username and reset link", type="primary")
+    if submitted:
+        with st.spinner("Sending email..."):
+            result = request_password_reset(email)
+        (st.success if result["success"] else st.error)(result["message"])
+
+
+def _reset_form(token: str):
+    if not verify_reset_token(token):
+        st.error("This reset link is invalid or has expired. Please request a new one from the Forgot username or password tab.")
+        if button("Back to sign in", key="reset_back"):
+            st.query_params.clear()
+            st.rerun()
+        return
+    st.subheader("Set a new password")
+    with st.form("reset_form", clear_on_submit=False):
+        password = st.text_input("New password", type="password", key="reset_password", help=PASSWORD_RULES)
+        confirm = st.text_input("Confirm new password", type="password", key="reset_confirm")
+        st.caption(PASSWORD_RULES)
+        submitted = st.form_submit_button("Change password", type="primary")
+    if submitted:
+        result = complete_password_reset(token, password, confirm)
+        if result["success"]:
+            st.session_state["auth_notice"] = result["message"]
+            st.query_params.clear()
+            st.rerun()
+        else:
+            st.error(result["message"])
 
 
 def render_auth_page():
@@ -44,9 +86,18 @@ def render_auth_page():
     st.divider()
     _, mid, _ = st.columns([1, 2, 1])
     with mid:
-        login_tab, register_tab = st.tabs(["Sign in", "Create account"])
+        reset_token = st.query_params.get("reset")
+        if reset_token:
+            _reset_form(str(reset_token))
+            return
+        notice = st.session_state.pop("auth_notice", None)
+        if notice:
+            st.success(notice)
+        login_tab, register_tab, forgot_tab = st.tabs(["Sign in", "Create account", "Forgot username or password"])
         with login_tab:
             _login_form()
         with register_tab:
             _register_form()
+        with forgot_tab:
+            _forgot_form()
         st.caption("Your trip history is stored per account on this server. No video is saved.")
