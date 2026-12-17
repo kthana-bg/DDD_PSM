@@ -9,11 +9,11 @@ from utils.auth_utils import (PASSWORD_RULES, complete_password_reset, login_use
 
 def _login_form():
     with st.form("login_form", clear_on_submit=False):
-        username = st.text_input("Username", key="login_username")
+        email = st.text_input("Email", key="login_email", placeholder="name@example.com")
         password = st.text_input("Password", type="password", key="login_password")
         submitted = st.form_submit_button("Sign in", type="primary")
     if submitted:
-        result = login_user(username, password)
+        result = login_user(email, password)
         if result["success"]:
             u = result["user"]
             st.session_state.update(logged_in=True, user=u, user_id=u["id"], username=u["username"])
@@ -27,9 +27,8 @@ def _login_form():
 def _register_form():
     with st.form("register_form", clear_on_submit=False):
         full_name = st.text_input("Full name", placeholder="e.g. Keerthana Bale Murali", key="reg_fullname")
-        username = st.text_input("Username", key="reg_username", help="3-30 letters, numbers, . _ -")
         email = st.text_input("Email", key="reg_email", placeholder="name@example.com",
-                              help="Used to send your username and a password reset link if you forget them")
+                              help="You sign in with this email, and we send a password reset link to it if you forget your password")
         password = st.text_input("Password", type="password", key="reg_password", help=PASSWORD_RULES)
         confirm = st.text_input("Confirm password", type="password", key="reg_confirm")
         st.caption(PASSWORD_RULES)
@@ -38,15 +37,15 @@ def _register_form():
         if password != confirm:
             st.error("The two passwords do not match.")
             return
-        result = register_user(full_name, username, email, password)
+        result = register_user(full_name, email, password)
         (st.success if result["success"] else st.error)(result["message"])
 
 
 def _forgot_form():
-    st.caption("Enter the email address you registered with. We will email your username and a link to set a new password.")
+    st.caption("Enter the email address you registered with. We will email you a link to set a new password.")
     with st.form("forgot_form", clear_on_submit=False):
         email = st.text_input("Email", key="forgot_email", placeholder="name@example.com")
-        submitted = st.form_submit_button("Send username and reset link", type="primary")
+        submitted = st.form_submit_button("Send reset link", type="primary")
     if submitted:
         with st.spinner("Sending email..."):
             result = request_password_reset(email)
@@ -55,7 +54,7 @@ def _forgot_form():
 
 def _reset_form(token: str):
     if not verify_reset_token(token):
-        st.error("This reset link is invalid or has expired. Please request a new one from the Forgot username or password tab.")
+        st.error("This reset link is invalid or has expired. Please request a new one from the Forgot password tab.")
         if button("Back to sign in", key="reset_back"):
             st.query_params.clear()
             st.rerun()
@@ -93,7 +92,7 @@ def render_auth_page():
         notice = st.session_state.pop("auth_notice", None)
         if notice:
             st.success(notice)
-        login_tab, register_tab, forgot_tab = st.tabs(["Sign in", "Create account", "Forgot username or password"])
+        login_tab, register_tab, forgot_tab = st.tabs(["Sign in", "Create account", "Forgot password"])
         with login_tab:
             _login_form()
         with register_tab:
