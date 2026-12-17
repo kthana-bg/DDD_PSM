@@ -199,6 +199,21 @@ def initialize_database():
         password_hash TEXT NOT NULL,
         full_name TEXT,
         created_at TEXT DEFAULT {NOW})""")
+    if USE_PG:
+        c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
+    else:
+        cols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+        if "email" not in cols:
+            c.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)")
+    c.execute(f"""CREATE TABLE IF NOT EXISTS password_resets (
+        id {PK},
+        user_id INTEGER NOT NULL,
+        token_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id))""")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_resets_token ON password_resets(token_hash)")
     c.execute(f"""CREATE TABLE IF NOT EXISTS sessions (
         id {PK},
         user_id INTEGER NOT NULL,
@@ -241,11 +256,11 @@ def initialize_database():
     conn.close()
 
 
-def create_user(username: str, password_hash: str, full_name: str) -> int:
+def create_user(username: str, password_hash: str, full_name: str, email: Optional[str] = None) -> int:
     conn = get_connection()
     try:
-        cur = conn.execute("INSERT INTO users (username, password_hash, full_name) VALUES (?, ?, ?)",
-                           (username, password_hash, full_name))
+        cur = conn.execute("INSERT INTO users (username, password_hash, full_name, email) VALUES (?, ?, ?, ?)",
+                           (username, password_hash, full_name, email))
         conn.commit()
         return cur.lastrowid
     except IntegrityError:
@@ -259,6 +274,50 @@ def get_user_by_username(username: str) -> Optional[dict]:
     row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+def get_user_by_email(email: str) -> Optional[dict]:
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def update_password(user_id: int, password_hash: str):
+    conn = get_connection()
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
+    conn.commit()
+    conn.close()
+
+
+def create_reset_token(user_id: int, token_hash: str, expires_at: str):
+    conn = get_connection()
+    conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+    conn.execute("INSERT INTO password_resets (user_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                 (user_id, token_hash, _now(), expires_at))
+    conn.commit()
+    conn.close()
+
+
+def get_latest_reset_time(user_id: int) -> Optional[str]:
+    conn = get_connection()
+    row = conn.execute("SELECT MAX(created_at) AS t FROM password_resets WHERE user_id = ?", (user_id,)).fetchone()
+    conn.close()
+    return row["t"] if row and row["t"] else None
+
+
+def get_reset_token(token_hash: str) -> Optional[dict]:
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM password_resets WHERE token_hash = ?", (token_hash,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def delete_reset_tokens(user_id: int):
+    conn = get_connection()
+    conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
 
 
 def start_session(user_id: int, detector: str, sensitivity: str) -> int:
