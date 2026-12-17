@@ -66,23 +66,19 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def register_user(full_name: str, username: str, email: str, password: str) -> dict:
-    full_name, username = (full_name or "").strip(), (username or "").strip().lower()
+def register_user(full_name: str, email: str, password: str) -> dict:
+    full_name = (full_name or "").strip()
     email = (email or "").strip().lower()
     if not full_name:
         return {"success": False, "message": "Please enter your full name."}
-    if not re.fullmatch(r"[a-z0-9_.-]{3,30}", username):
-        return {"success": False, "message": "Username must be 3-30 characters: letters, numbers, . _ -"}
     if not EMAIL_PATTERN.fullmatch(email) or len(email) > 254:
         return {"success": False, "message": "Please enter a valid email address."}
     error = password_error(password)
     if error:
         return {"success": False, "message": error}
-    if get_user_by_username(username):
-        return {"success": False, "message": "That username is already taken."}
-    if get_user_by_email(email):
+    if get_user_by_email(email) or get_user_by_username(email):
         return {"success": False, "message": "That email address is already registered."}
-    uid = create_user(username, hash_password(password), full_name, email)
+    uid = create_user(email, hash_password(password), full_name, email)
     if uid == -1:
         return {"success": False, "message": "Could not create the account. Please try again."}
     return {"success": True, "message": "Account created. You can now sign in.", "user_id": uid}
@@ -94,7 +90,7 @@ def request_password_reset(email: str) -> dict:
         return {"success": False, "message": "Please enter a valid email address."}
     if not email_configured():
         return {"success": False, "message": "Email sending is not set up on this server. Please contact the administrator."}
-    generic = {"success": True, "message": "If that email address is registered, we have sent your username and a password reset link. The link works for 30 minutes."}
+    generic = {"success": True, "message": "If that email address is registered, we have sent a password reset link. The link works for 30 minutes."}
     user = get_user_by_email(email)
     if not user:
         return generic
@@ -109,14 +105,14 @@ def request_password_reset(email: str) -> dict:
     create_reset_token(user["id"], _token_hash(token), _stamp(_utc_now() + timedelta(minutes=RESET_TTL_MINUTES)))
     link = f"{base_url()}/?reset={token}"
     name = user.get("full_name") or user["username"]
-    text = (f"Hello {name},\n\nYour VisionMate username is: {user['username']}\n\n"
+    text = (f"Hello {name},\n\nWe received a request to reset your VisionMate password.\n\n"
             f"To set a new password, open this link within {RESET_TTL_MINUTES} minutes:\n{link}\n\n"
             "If you did not ask for this, you can ignore this email and your password will stay the same.\n")
     safe = htmllib.escape(name)
-    html = (f"<p>Hello {safe},</p><p>Your VisionMate username is: <b>{user['username']}</b></p>"
+    html = (f"<p>Hello {safe},</p><p>We received a request to reset your VisionMate password.</p>"
             f"<p><a href=\"{link}\">Set a new password</a> (the link works for {RESET_TTL_MINUTES} minutes).</p>"
             "<p>If you did not ask for this, you can ignore this email and your password will stay the same.</p>")
-    send_email(email, "VisionMate: your username and password reset link", text, html)
+    send_email(email, "VisionMate: reset your password", text, html)
     return generic
 
 
@@ -143,9 +139,10 @@ def complete_password_reset(token: str, password: str, confirm: str) -> dict:
     return {"success": True, "message": "Your password has been changed. You can now sign in."}
 
 
-def login_user(username: str, password: str) -> dict:
-    user = get_user_by_username((username or "").strip().lower())
+def login_user(email: str, password: str) -> dict:
+    ident = (email or "").strip().lower()
+    user = get_user_by_email(ident) or get_user_by_username(ident)
     if not user or not verify_password(password or "", user["password_hash"]):
-        return {"success": False, "message": "Wrong username or password."}
+        return {"success": False, "message": "Wrong email or password."}
     user = {k: v for k, v in user.items() if k != "password_hash"}
     return {"success": True, "message": f"Welcome back, {user.get('full_name') or user['username']}.", "user": user}
