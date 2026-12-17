@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from database.db_manager import (create_reset_token, create_user, delete_reset_tokens, get_latest_reset_time,
                                  get_reset_token, get_user_by_email, get_user_by_username, update_password)
-from utils.email_utils import base_url, email_configured, send_email
+from utils.email_utils import base_url, email_configured, missing_settings, send_email
 
 PBKDF2_ITERATIONS = 200_000
 MIN_PASSWORD_LENGTH = 8
@@ -89,7 +89,7 @@ def request_password_reset(email: str) -> dict:
     if not EMAIL_PATTERN.fullmatch(email):
         return {"success": False, "message": "Please enter a valid email address."}
     if not email_configured():
-        return {"success": False, "message": "Email sending is not set up on this server. Please contact the administrator."}
+        return {"success": False, "message": "Email sending is not set up on this server. Missing settings: " + ", ".join(missing_settings()) + "."}
     generic = {"success": True, "message": "If that email address is registered, we have sent a password reset link. The link works for 30 minutes."}
     user = get_user_by_email(email)
     if not user:
@@ -112,7 +112,9 @@ def request_password_reset(email: str) -> dict:
     html = (f"<p>Hello {safe},</p><p>We received a request to reset your VisionMate password.</p>"
             f"<p><a href=\"{link}\">Set a new password</a> (the link works for {RESET_TTL_MINUTES} minutes).</p>"
             "<p>If you did not ask for this, you can ignore this email and your password will stay the same.</p>")
-    send_email(email, "VisionMate: reset your password", text, html)
+    error = send_email(email, "VisionMate: reset your password", text, html)
+    if error:
+        return {"success": False, "message": f"The email could not be sent: {error}."}
     return generic
 
 
