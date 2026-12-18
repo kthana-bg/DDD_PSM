@@ -81,7 +81,7 @@ def register_user(full_name: str, email: str, password: str) -> dict:
     uid = create_user(email, hash_password(password), full_name, email)
     if uid == -1:
         return {"success": False, "message": "Could not create the account. Please try again."}
-    return {"success": True, "message": "Account created. You can now sign in.", "user_id": uid}
+    return {"success": True, "message": "Account created successfully. Select Sign in above to log in.", "user_id": uid}
 
 
 def request_password_reset(email: str) -> dict:
@@ -90,15 +90,14 @@ def request_password_reset(email: str) -> dict:
         return {"success": False, "message": "Please enter a valid email address."}
     if not email_configured():
         return {"success": False, "message": "Email sending is not set up on this server. Missing settings: " + ", ".join(missing_settings()) + "."}
-    generic = {"success": True, "message": "If that email address is registered, we have sent a password reset link. The link works for 30 minutes."}
     user = get_user_by_email(email)
     if not user:
-        return generic
+        return {"success": False, "message": "No account is registered with that email address. Please check the spelling or create an account."}
     last = get_latest_reset_time(user["id"])
     if last:
         try:
             if (_utc_now() - datetime.fromisoformat(last)).total_seconds() < RESET_COOLDOWN_SECONDS:
-                return generic
+                return {"success": True, "message": f"A reset link was sent to {email} a moment ago. Please check your inbox and spam folder, or wait a minute and try again."}
         except ValueError:
             pass
     token = secrets.token_urlsafe(32)
@@ -115,7 +114,7 @@ def request_password_reset(email: str) -> dict:
     error = send_email(email, "VisionMate: reset your password", text, html)
     if error:
         return {"success": False, "message": f"The email could not be sent: {error}."}
-    return generic
+    return {"success": True, "message": f"We have sent a password reset link to {email}. Please check your inbox and spam folder. The link works for {RESET_TTL_MINUTES} minutes."}
 
 
 def verify_reset_token(token: str):
