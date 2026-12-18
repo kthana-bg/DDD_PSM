@@ -103,4 +103,3 @@ def render_auth_page():
             _register_form()
         with forgot_tab:
             _forgot_form()
-        st.caption("Your trip history is stored per account on this server. No video is saved.")
