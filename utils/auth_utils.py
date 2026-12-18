@@ -12,7 +12,7 @@ from utils.email_utils import base_url, email_configured, missing_settings, send
 
 PBKDF2_ITERATIONS = 200_000
 MIN_PASSWORD_LENGTH = 8
-RESET_TTL_MINUTES = 30
+RESET_TTL_MINUTES = 10
 RESET_COOLDOWN_SECONDS = 60
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 PASSWORD_RULES = "At least 8 characters, with an uppercase letter, a number and a symbol (for example ! @ # $ %)."
