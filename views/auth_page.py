@@ -92,11 +92,12 @@ def render_auth_page():
         notice = st.session_state.pop("auth_notice", None)
         if notice:
             st.success(notice)
-        login_tab, register_tab, forgot_tab = st.tabs(["Sign in", "Create account", "Forgot password"])
-        with login_tab:
+        view = st.radio("Account", ["Sign in", "Create account", "Forgot password"], horizontal=True,
+                        label_visibility="collapsed", key="auth_view")
+        if view == "Sign in":
             _login_form()
-        with register_tab:
+        elif view == "Create account":
             _register_form()
-        with forgot_tab:
+        else:
             _forgot_form()
         st.caption("Your trip history is stored per account on this server. No video is saved.")
