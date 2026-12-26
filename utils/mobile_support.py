@@ -10,7 +10,6 @@ try { if (window.parent && window.parent.document) { host = window.parent; } } c
 
 
 def _js_string(value):
-    """Safely embed a Python string inside a JavaScript snippet."""
     return json.dumps(str(value)).replace("</", "<\\/")
 
 def build_head_tags_html():
@@ -156,9 +155,7 @@ def build_notification_button_html():
     """
 
 
-# Streamlit-facing API
 def inject_head_tags():
-    """Once per session: add mobile/home-screen metadata to the page head."""
     if st.session_state.get("_dg_head_tags_done"):
         return
     st.session_state["_dg_head_tags_done"] = True
@@ -166,12 +163,10 @@ def inject_head_tags():
 
 
 def keep_awake(active):
-    """Keep the screen on while a session is running (and release the lock when it stops)."""
     embed(build_keep_awake_html(bool(active)), height=30 if active else 0)
 
 
 def notify_alert(title, body, vibrate=True):
-    """Vibrate, flag the tab title and (if allowed) pop a notification when the tab is hidden."""
     embed(build_notify_html(title, body, vibrate), height=0)
 
 
