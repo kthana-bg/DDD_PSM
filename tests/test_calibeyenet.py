@@ -60,6 +60,32 @@ def test_classifier_matches_keras():
         assert ms >= 0.0
 
 
+def test_two_input_head_matches_keras():
+    L = tf.keras.layers
+    for pad in (0, 5, 13):
+        for _ in range(pad):
+            L.Input((3,))
+        with tempfile.TemporaryDirectory() as d:
+            enc, head, (pe, ph) = _make_models(d)
+            ex, er = L.Input((DIM,)), L.Input((DIM,))
+            z = L.Concatenate()([ex, ex - er])
+            z = L.Dense(8, activation="relu")(z)
+            head2 = tf.keras.Model([ex, er], L.Dense(1, activation="sigmoid")(z))
+            p2 = os.path.join(d, "head2.tflite")
+            with open(p2, "wb") as f:
+                f.write(tf.lite.TFLiteConverter.from_keras_model(head2).convert())
+            clf = CalibEyeClassifier(pe, p2)
+            assert not clf.head_joint
+            refs = [prepare_eye_gray(_crop(20 + i)) for i in range(5)]
+            assert clf.set_reference(refs)
+            crop = _crop(4)
+            p, _ = clf.predict(crop)
+            e_ref = np.mean([enc.predict(np.repeat(g[None, :, :, None], 3, axis=3).astype("float32"), verbose=0)[0] for g in refs], axis=0)
+            e_x = enc.predict(prepare_eye_input(crop), verbose=0)
+            p_keras = float(head2.predict([e_x, e_ref[None, :]], verbose=0).ravel()[0])
+            assert abs(p - p_keras) < 1e-4
+
+
 def test_too_few_references_disables_model():
     with tempfile.TemporaryDirectory() as d:
         _, _, (pe, ph) = _make_models(d)
