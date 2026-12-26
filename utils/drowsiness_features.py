@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -111,6 +112,13 @@ class TFLiteEyeClassifier:
         return float(np.mean([p for p, _ in res])), float(sum(t for _, t in res))
 
 
+def _input_order(detail) -> int:
+    m = re.search(r"keras_tensor(?:_(\d+))?(?::\d+)?$", detail["name"])
+    if not m:
+        raise ValueError(f"cannot tell the input order of the head model from the input name {detail['name']!r}; export it again with tools/export_calibeyenet_tflite.py")
+    return int(m.group(1)) if m.group(1) else 0
+
+
 class CalibEyeClassifier:
     needs_reference = True
     MIN_REFERENCES = 3
@@ -126,9 +134,15 @@ class CalibEyeClassifier:
         self.enc_out = enc_out["index"]
         self.dim = int(enc_out["shape"][-1])
         head_in = self.head.get_input_details()
-        if len(head_in) != 1 or int(head_in[0]["shape"][-1]) != 2 * self.dim:
-            raise ValueError(f"head model must have one input of length {2 * self.dim}")
-        self.head_in = head_in[0]["index"]
+        self.head_joint = len(head_in) == 1
+        if self.head_joint:
+            if int(head_in[0]["shape"][-1]) != 2 * self.dim:
+                raise ValueError(f"head model must have one input of length {2 * self.dim} or two inputs of length {self.dim}")
+            self.head_in = [head_in[0]["index"]]
+        elif len(head_in) == 2 and all(int(d["shape"][-1]) == self.dim for d in head_in):
+            self.head_in = [d["index"] for d in sorted(head_in, key=_input_order)]
+        else:
+            raise ValueError(f"head model must have one input of length {2 * self.dim} or two inputs of length {self.dim}")
         self.head_out = self.head.get_output_details()[0]["index"]
         self.threshold, self.size = threshold, size
         self.reference: Optional[np.ndarray] = None
@@ -153,8 +167,11 @@ class CalibEyeClassifier:
     def predict(self, crop_bgr: np.ndarray):
         t0 = time.perf_counter()
         e = self._embed(prepare_eye_input(crop_bgr, self.size))
-        x = np.concatenate([e, self.reference])[None, :].astype(np.float32)
-        self.head.set_tensor(self.head_in, x)
+        if self.head_joint:
+            self.head.set_tensor(self.head_in[0], np.concatenate([e, self.reference])[None, :].astype(np.float32))
+        else:
+            self.head.set_tensor(self.head_in[0], e[None, :].astype(np.float32))
+            self.head.set_tensor(self.head_in[1], self.reference[None, :].astype(np.float32))
         self.head.invoke()
         p = float(self.head.get_tensor(self.head_out).ravel()[0])
         return p, (time.perf_counter() - t0) * 1000.0
