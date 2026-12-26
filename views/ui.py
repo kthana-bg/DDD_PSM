@@ -46,7 +46,7 @@ CSS = """
         border-left:4px solid #38bdf8; backdrop-filter: blur(10px); box-shadow: 0 8px 30px rgba(0,0,0,.25); }
   .dg-label { font-size:11px; color:#8fa3b8; margin:0 0 4px 0; text-transform:uppercase; letter-spacing:1.2px; }
   .dg-value { font-size:26px; font-weight:700; margin:0; line-height:1.15; }
-  .dg-card { display:flex; flex-direction:column; justify-content:flex-start; height:160px; box-sizing:border-box; overflow:hidden; }
+  .dg-card { display:flex; flex-direction:column; justify-content:flex-start; height:150px; box-sizing:border-box; overflow:hidden; }
   .dg-sub { font-size:12px; color:#8fa3b8; margin:3px 0 0 0; line-height:1.35; }
   .dg-bar { height:7px; background: rgba(255,255,255,.08); border-radius:999px; margin-top:auto; overflow:hidden; flex-shrink:0; }
   .dg-bar > div { height:100%; border-radius:999px; }
