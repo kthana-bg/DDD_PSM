@@ -8,7 +8,7 @@ import numpy as np
 
 from utils.drowsiness_features import (
     LEFT_EYE, RIGHT_EYE, MOUTH_H, MOUTH_V, Thresholds, DrowsinessFusion, calibrate, crop_eye,
-    estimate_head_pose, mean_ear, mouth_aspect_ratio, with_sensitivity,
+    estimate_head_pose, mean_ear, mouth_aspect_ratio, prepare_eye_gray, with_sensitivity,
 )
 from utils.model_loader import BASELINE
 
@@ -47,6 +47,8 @@ class FrameResult:
 
 class DriverMonitor:
     FACE_LOST_WARN_S = 5.0
+    REF_FRAMES = 8
+    REF_EAR_FRACTION = 0.9
 
     def __init__(self, provider, detector: str = BASELINE, classifier=None, sensitivity: str = "Normal",
                  calib_seconds: float = 8.0, window_s: float = 30.0):
@@ -72,9 +74,32 @@ class DriverMonitor:
         self._last_t = None
         self._lost_since = None
         self._mar_hist = deque(maxlen=3)
+        self._calib_crops = []
+        self._ref_crops = []
+        self._apply_reference()
+
+    def _select_reference(self):
+        crops, self._calib_crops = self._calib_crops, []
+        if not crops:
+            return []
+        median_ear = float(np.median([c[0] for c in crops]))
+        keep = [c for c in crops if c[0] >= self.REF_EAR_FRACTION * median_ear]
+        if not keep:
+            return []
+        idx = sorted(set(np.linspace(0, len(keep) - 1, min(self.REF_FRAMES, len(keep))).round().astype(int).tolist()))
+        out = []
+        for i in idx:
+            out.extend([keep[i][1], keep[i][2]])
+        return out
+
+    def _apply_reference(self):
+        clf = self.classifier
+        if clf is not None and getattr(clf, "needs_reference", False):
+            clf.set_reference([] if self._calibrating else self._ref_crops)
 
     def set_detector(self, name: str, classifier):
         self.detector, self.classifier = name, classifier
+        self._apply_reference()
 
     def set_sensitivity(self, name: str):
         if name == self.sensitivity:
@@ -114,7 +139,7 @@ class DriverMonitor:
             res.mar = float(sorted(self._mar_hist)[len(self._mar_hist) // 2])
             res.pitch, res.yaw, res.roll = estimate_head_pose(lm, w, h)
             if self._calibrating:
-                self._calibrate_step(res, dt)
+                self._calibrate_step(res, dt, frame_bgr, lm)
             else:
                 self._monitor_step(frame_bgr, lm, res, t, dt)
 
@@ -126,8 +151,12 @@ class DriverMonitor:
         out = self.annotate(frame_bgr, lm, res) if annotate else frame_bgr
         return res, out
 
-    def _calibrate_step(self, res, dt):
+    def _calibrate_step(self, res, dt, frame=None, lm=None):
         self._samples["ear"].append(res.ear)
+        if frame is not None and lm is not None:
+            left, right = crop_eye(frame, lm[LEFT_EYE]), crop_eye(frame, lm[RIGHT_EYE])
+            if left is not None and right is not None:
+                self._calib_crops.append((res.ear, prepare_eye_gray(left), prepare_eye_gray(right)))
         self._samples["mar"].append(res.mar)
         self._samples["pitch"].append(res.pitch)
         self._calib_elapsed += dt
@@ -138,6 +167,8 @@ class DriverMonitor:
             self._th = with_sensitivity(self._base_th, self.sensitivity)
             self.fusion = DrowsinessFusion(self._th, self.window_s)
             self._calibrating = False
+            self._ref_crops = self._select_reference()
+            self._apply_reference()
             res.calibrating, res.calib_progress, res.status = False, 1.0, "Monitoring"
         res.thresholds = self._th
 
