@@ -1,4 +1,4 @@
 {
-  "suggested_model": "MobileNetV2",
-  "best_f1": 0.9446844085272398
+  "suggested_model": "CalibEyeNet",
+  "best_f1": 0.9843937575030012
 }
