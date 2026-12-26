@@ -1,4 +1,4 @@
-# face landmark provider like MediaPipe
+#face landmarker provider
 import os
 import threading
 import urllib.request
@@ -32,7 +32,6 @@ def ensure_face_model(path: str = FACE_MODEL_PATH, url: str = FACE_MODEL_URL) ->
 
 
 class MediaPipeFaceProvider:
-    """detect(frame_bgr) -> (N, 2) array of landmark pixel coordinates, or None when no face is found."""
 
     def __init__(self, model_path: Optional[str] = None):
         import mediapipe as mp
@@ -66,5 +65,4 @@ _PROVIDER_FACTORY = MediaPipeFaceProvider
 
 
 def create_provider():
-    """Single place to build the provider (tests replace _PROVIDER_FACTORY)."""
     return _PROVIDER_FACTORY()
