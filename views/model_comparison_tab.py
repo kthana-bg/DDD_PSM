@@ -8,7 +8,7 @@ from views.live_monitor_tab import set_active_model
 from views.ui import CARD_BG, CHART_THEME, button, card, image, plot, table
 from utils.model_loader import BASELINE, DESCRIPTIONS, FIGURES_DIR, MODEL_ORDER, available_models, load_results
 
-COLORS = {"Custom CNN": "#3498db", "MobileNetV2": "#2ecc71", "EfficientNetB0": "#f39c12"}
+COLORS = {"CalibEyeNet": "#3498db", "MobileNetV2": "#2ecc71", "EfficientNetB0": "#f39c12"}
 
 
 def _rows(res):
@@ -106,5 +106,5 @@ def render_comparison_tab():
              format_func=lambda n: n if avail.get(n) else f"{n} (file missing)", on_change=_on_radio)
     st.caption(DESCRIPTIONS.get(st.session_state["model_select_cmp"], ""))
     if not any(avail[n] for n in MODEL_ORDER):
-        st.info("The .tflite model files are not in models/eye_state/ yet. Copy custom_cnn.tflite, mobilenetv2.tflite and "
-                "efficientnetb0.tflite from your Kaggle outputs there. Until then the app uses the EAR rule.")
+        st.info("The .tflite model files are not in models/eye_state/ yet. Copy calibeyenet_encoder.tflite, calibeyenet_head.tflite, "
+                "mobilenetv2.tflite and efficientnetb0.tflite there. Until then the app uses the EAR rule.")
