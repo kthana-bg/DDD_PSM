@@ -1,4 +1,3 @@
-"""Shared look and feel: CSS, level colours, cards, gauge and version-safe widget helpers."""
 import inspect
 
 import plotly.graph_objects as go
