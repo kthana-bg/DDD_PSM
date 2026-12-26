@@ -69,10 +69,17 @@ def crop_eye(frame_bgr: np.ndarray, eye_pts6: np.ndarray, pad: float = 0.45) -> 
     return frame_bgr[y0:y1, x0:x1]
 
 
-def prepare_eye_input(crop_bgr: np.ndarray, size: int = 96) -> np.ndarray:
+def prepare_eye_gray(crop_bgr: np.ndarray, size: int = 96) -> np.ndarray:
     g = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
-    g = cv2.resize(g, (size, size), interpolation=cv2.INTER_AREA)
+    return cv2.resize(g, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def gray_to_input(g: np.ndarray) -> np.ndarray:
     return np.repeat(g[None, :, :, None], 3, axis=3).astype(np.float32)
+
+
+def prepare_eye_input(crop_bgr: np.ndarray, size: int = 96) -> np.ndarray:
+    return gray_to_input(prepare_eye_gray(crop_bgr, size))
 
 
 def _load_interpreter_class():
@@ -99,6 +106,62 @@ class TFLiteEyeClassifier:
         return p, (time.perf_counter() - t0) * 1000.0
 
     def predict_eyes(self, crops):
+        res = [self.predict(c) for c in crops if c is not None]
+        if not res: return None, 0.0
+        return float(np.mean([p for p, _ in res])), float(sum(t for _, t in res))
+
+
+class CalibEyeClassifier:
+    needs_reference = True
+    MIN_REFERENCES = 3
+
+    def __init__(self, encoder_path: str, head_path: str, threshold: float = 0.5, size: int = 96, threads: int = 2):
+        Interpreter = _load_interpreter_class()
+        self.enc = Interpreter(model_path=encoder_path, num_threads=threads)
+        self.enc.allocate_tensors()
+        self.head = Interpreter(model_path=head_path, num_threads=threads)
+        self.head.allocate_tensors()
+        self.enc_in = self.enc.get_input_details()[0]["index"]
+        enc_out = self.enc.get_output_details()[0]
+        self.enc_out = enc_out["index"]
+        self.dim = int(enc_out["shape"][-1])
+        head_in = self.head.get_input_details()
+        if len(head_in) != 1 or int(head_in[0]["shape"][-1]) != 2 * self.dim:
+            raise ValueError(f"head model must have one input of length {2 * self.dim}")
+        self.head_in = head_in[0]["index"]
+        self.head_out = self.head.get_output_details()[0]["index"]
+        self.threshold, self.size = threshold, size
+        self.reference: Optional[np.ndarray] = None
+
+    @property
+    def reference_ready(self) -> bool:
+        return self.reference is not None
+
+    def _embed(self, x: np.ndarray) -> np.ndarray:
+        self.enc.set_tensor(self.enc_in, x)
+        self.enc.invoke()
+        return self.enc.get_tensor(self.enc_out).reshape(-1).astype(np.float32).copy()
+
+    def set_reference(self, gray_crops) -> bool:
+        embs = [self._embed(gray_to_input(g)) for g in gray_crops if g is not None]
+        if len(embs) < self.MIN_REFERENCES:
+            self.reference = None
+            return False
+        self.reference = np.mean(embs, axis=0).astype(np.float32)
+        return True
+
+    def predict(self, crop_bgr: np.ndarray):
+        t0 = time.perf_counter()
+        e = self._embed(prepare_eye_input(crop_bgr, self.size))
+        x = np.concatenate([e, self.reference])[None, :].astype(np.float32)
+        self.head.set_tensor(self.head_in, x)
+        self.head.invoke()
+        p = float(self.head.get_tensor(self.head_out).ravel()[0])
+        return p, (time.perf_counter() - t0) * 1000.0
+
+    def predict_eyes(self, crops):
+        if self.reference is None:
+            return None, 0.0
         res = [self.predict(c) for c in crops if c is not None]
         if not res: return None, 0.0
         return float(np.mean([p for p, _ in res])), float(sum(t for _, t in res))
