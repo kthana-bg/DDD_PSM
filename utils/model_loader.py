@@ -1,7 +1,6 @@
-# load the models and their evaluation results
 import json
 import os
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(ROOT, "models", "eye_state")
@@ -10,35 +9,34 @@ FIGURES_DIR = os.path.join(ROOT, "assets", "results")
 
 BASELINE = "EAR rule (no model)"
 MODEL_FILES = {
-    "MobileNetV2": "mobilenetv2.tflite",
-    "Custom CNN": "custom_cnn.tflite",
-    "EfficientNetB0": "efficientnetb0.tflite",
+    "CalibEyeNet": ["calibeyenet_encoder.tflite", "calibeyenet_head.tflite"],
+    "MobileNetV2": ["mobilenetv2.tflite"],
+    "EfficientNetB0": ["efficientnetb0.tflite"],
 }
 RESULT_FILES = {
+    "CalibEyeNet": "calibeyenet_results.json",
     "MobileNetV2": "mobilenetv2_results.json",
-    "Custom CNN": "custom_cnn_results.json",
     "EfficientNetB0": "efficientnetb0_results.json",
 }
-MODEL_ORDER = ["Custom CNN", "MobileNetV2", "EfficientNetB0"]
+MODEL_ORDER = ["CalibEyeNet", "MobileNetV2", "EfficientNetB0"]
 DESCRIPTIONS = {
-    "Custom CNN": "Small residual CNN trained from random weights",
+    "CalibEyeNet": "Residual CNN trained from random weights that compares each eye with the driver's own open-eye calibration images",
     "MobileNetV2": "ImageNet pre-trained, fine-tuned",
     "EfficientNetB0": "ImageNet pre-trained, fine-tuned",
     BASELINE: "Geometric eye aspect ratio (EAR) threshold, no trained model",
 }
 
 
-def model_path(name: str) -> Optional[str]:
-    f = MODEL_FILES.get(name)
-    if not f:
+def model_paths(name: str) -> Optional[List[str]]:
+    files = MODEL_FILES.get(name)
+    if not files:
         return None
-    p = os.path.join(MODELS_DIR, f)
-    return p if os.path.exists(p) else None
+    paths = [os.path.join(MODELS_DIR, f) for f in files]
+    return paths if all(os.path.exists(p) for p in paths) else None
 
 
 def available_models() -> Dict[str, bool]:
-    """name -> True if the .tflite file is present. The baseline is always available."""
-    out = {n: model_path(n) is not None for n in MODEL_ORDER}
+    out = {n: model_paths(n) is not None for n in MODEL_ORDER}
     out[BASELINE] = True
     return out
 
@@ -62,7 +60,6 @@ def suggested_model() -> Optional[str]:
 
 
 def default_model() -> str:
-    """The model chosen by the comparison, if its file is present; otherwise the first available; else baseline."""
     avail = available_models()
     s = suggested_model()
     if s and avail.get(s):
@@ -79,9 +76,10 @@ def model_threshold(name: str) -> float:
 
 
 def build_classifier(name: str):
-    """Returns a TFLiteEyeClassifier, or None for the baseline / a missing file."""
-    p = model_path(name)
-    if p is None:
+    paths = model_paths(name)
+    if paths is None:
         return None
-    from utils.drowsiness_features import TFLiteEyeClassifier
-    return TFLiteEyeClassifier(p, threshold=model_threshold(name))
+    from utils.drowsiness_features import CalibEyeClassifier, TFLiteEyeClassifier
+    if len(paths) == 2:
+        return CalibEyeClassifier(paths[0], paths[1], threshold=model_threshold(name))
+    return TFLiteEyeClassifier(paths[0], threshold=model_threshold(name))
