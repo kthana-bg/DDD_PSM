@@ -9,18 +9,18 @@ FIGURES_DIR = os.path.join(ROOT, "assets", "results")
 
 BASELINE = "EAR rule (no model)"
 MODEL_FILES = {
-    "CalibEyeNet": ["calibeyenet_encoder.tflite", "calibeyenet_head.tflite"],
+    "Custom CNN": ["custom_cnn_encoder.tflite", "custom_cnn_head.tflite"],
     "MobileNetV2": ["mobilenetv2.tflite"],
     "EfficientNetB0": ["efficientnetb0.tflite"],
 }
 RESULT_FILES = {
-    "CalibEyeNet": "calibeyenet_results.json",
+    "Custom CNN": "custom_cnn_results.json",
     "MobileNetV2": "mobilenetv2_results.json",
     "EfficientNetB0": "efficientnetb0_results.json",
 }
-MODEL_ORDER = ["CalibEyeNet", "MobileNetV2", "EfficientNetB0"]
+MODEL_ORDER = ["Custom CNN", "MobileNetV2", "EfficientNetB0"]
 DESCRIPTIONS = {
-    "CalibEyeNet": "Residual CNN trained from random weights that compares each eye with the driver's own open-eye calibration images",
+    "Custom CNN": "Residual CNN trained from random weights that compares each eye with the driver's own open-eye calibration images",
     "MobileNetV2": "ImageNet pre-trained, fine-tuned",
     "EfficientNetB0": "ImageNet pre-trained, fine-tuned",
     BASELINE: "Geometric eye aspect ratio (EAR) threshold, no trained model",
@@ -79,7 +79,7 @@ def build_classifier(name: str):
     paths = model_paths(name)
     if paths is None:
         return None
-    from utils.drowsiness_features import CalibEyeClassifier, TFLiteEyeClassifier
+    from utils.drowsiness_features import CustomCNNClassifier, TFLiteEyeClassifier
     if len(paths) == 2:
-        return CalibEyeClassifier(paths[0], paths[1], threshold=model_threshold(name))
+        return CustomCNNClassifier(paths[0], paths[1], threshold=model_threshold(name))
     return TFLiteEyeClassifier(paths[0], threshold=model_threshold(name))
