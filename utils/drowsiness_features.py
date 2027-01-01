@@ -115,11 +115,11 @@ class TFLiteEyeClassifier:
 def _input_order(detail) -> int:
     m = re.search(r"keras_tensor(?:_(\d+))?(?::\d+)?$", detail["name"])
     if not m:
-        raise ValueError(f"cannot tell the input order of the head model from the input name {detail['name']!r}; export it again with tools/export_calibeyenet_tflite.py")
+        raise ValueError(f"cannot tell the input order of the head model from the input name {detail['name']!r}; export it again with tools/export_custom_cnn_tflite.py")
     return int(m.group(1)) if m.group(1) else 0
 
 
-class CalibEyeClassifier:
+class CustomCNNClassifier:
     needs_reference = True
     MIN_REFERENCES = 3
 
